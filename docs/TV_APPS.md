@@ -37,8 +37,34 @@ hay que desinstalarla antes.
 tv-apps/install-lg.sh <ip de la tele> <clave>
 ```
 
-LG desinstala las apps de desarrollador cuando se agota el tiempo de sesión que
-enseña esa app. Se renueva desde ella misma con «Extend».
+LG borra las apps de desarrollador cuando se agota la sesión (1.000 horas, unos 41
+días). La Raspberry la renueva sola.
+
+### Renovación automática
+
+- `tv-apps/lg-token.sh`, cada 5 minutos: recoge el código de sesión la primera vez que
+  la tele está encendida. Después no hace nada.
+- `scripts/renew-lg-devmode.py`, cada día a las 11:30: renueva una vez por semana en el
+  servidor de LG, sin necesidad de que la tele esté encendida. Si falla avisa por ntfy
+  (`personal-alerts`) y lo reintenta cada día.
+- Recordatorio 3 días y 1 día antes de que caduque.
+
+La tele lleva su propio contador, que no se puede leer desde fuera, y en algunos
+modelos no se entera de la renovación. Por eso los recordatorios se fían de él, no del
+de LG, hasta comprobarlo: tras una renovación, apagar y encender la tele y mirar el
+contador en Developer Mode.
+
+```sh
+scripts/renew-lg-devmode.py --status       # qué sabe
+scripts/renew-lg-devmode.py --tv-follows   # el contador de la tele subió solo
+scripts/renew-lg-devmode.py --extended     # se ha pulsado Extend en la tele
+journalctl -t lg-devmode                   # registro
+python3 scripts/renew_lg_devmode_test.py   # pruebas
+```
+
+El servicio de LG que usa no está documentado y puede dejar de funcionar. El estado y el
+código están en `.local/tv-signing/`. Tras reinstalar con `install-lg.sh` todo vuelve a
+empezar solo.
 
 ## Instalar en Google TV / Chromecast
 
