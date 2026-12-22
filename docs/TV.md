@@ -20,6 +20,8 @@ imagen actual mientras tanto (25 segundos como máximo).
 
 El puntero y los controles se ocultan a los 2,5 segundos sin movimiento.
 
+La versión para televisores está en `/tv/`: ver [TV_APPS.md](TV_APPS.md).
+
 ## Piezas (`webplayer/`)
 
 - `playlist.js`: descarga y lee la lista `/aio` del proxy.

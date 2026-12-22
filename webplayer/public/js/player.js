@@ -1,6 +1,7 @@
 // The player only knows about channels. Which link is used is decided by the
 // server (/api/tune); here we play it, watch it, and ask for another if it dies.
-const CONTROLS_HIDE_MS = 2500;
+// Shared by the web page (js/controls.js, js/app.js) and the TV page (tv/tv.js), which
+// provide onPlayerChange(), showControls() and updateLive().
 const OSD_MS = 3500;
 // Frozen for this long: look for another link while waiting for this one.
 const STALL_MS = 5000;
@@ -293,13 +294,6 @@ function liveEdge() {
   return seekable.length ? Math.max(0, seekable.end(seekable.length - 1) - 6) : null;
 }
 
-function updateLive() {
-  const edge = liveEdge();
-  const live = edge === null || edge - video.currentTime < 6;
-  $('live-btn').classList.toggle('behind', !live);
-  $('live-label').textContent = live ? 'En directo' : 'Volver al directo';
-}
-
 function goLive() {
   const edge = liveEdge();
   if (edge !== null) video.currentTime = edge;
@@ -334,21 +328,6 @@ function audioLabels() {
     seen[name] = (seen[name] || 0) + 1;
     return seen[name] > 1 ? `${name} (${seen[name]})` : name;
   });
-}
-
-function closeAudioMenu() {
-  $('audio-menu').hidden = true;
-  $('audio-btn').setAttribute('aria-expanded', 'false');
-}
-
-// The button only exists when there is something to choose.
-function renderAudio() {
-  const several = player.audioTracks.length > 1;
-  $('audio-btn').hidden = !several;
-  $('audio-btn').disabled = player.switching || Boolean(player.recovering);
-  if (!several || !player.started) closeAudioMenu();
-  $('audio-menu').innerHTML = several ? audioLabels().map((label, index) =>
-    `<button type="button" data-audio="${index}" aria-pressed="${index === player.audio}">${escHtml(label)}</button>`).join('') : '';
 }
 
 function showTuning(channel, message) {
@@ -390,7 +369,7 @@ function showNoSignal(channel, tried, message) {
 let osdTimer;
 function showOsd(number, name) {
   // Dialling also works from the guide, with nothing on screen yet.
-  ($('stage').hidden ? document.body : screenEl).append($('osd'));
+  ($('stage').hidden ? document.body : screenEl).appendChild($('osd'));
   $('osd-number').textContent = number ?? '';
   $('osd-name').textContent = name;
   $('osd').classList.add('visible');
@@ -405,70 +384,6 @@ function toast(message, sticky = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('toast').classList.remove('visible'), sticky ? 60000 : 4000);
 }
-
-let controlsTimer;
-function showControls() {
-  screenEl.classList.remove('idle');
-  clearTimeout(controlsTimer);
-  controlsTimer = setTimeout(() => {
-    // Controls and mouse pointer disappear together, also in full screen.
-    if (player.started && $('audio-menu').hidden && !screenEl.querySelector('#controls :focus-visible')) screenEl.classList.add('idle');
-  }, CONTROLS_HIDE_MS);
-}
-
-let lastPointer = '';
-screenEl.addEventListener('pointermove', event => {
-  // Hiding the pointer makes some browsers send a "move" without any movement.
-  const position = `${event.screenX},${event.screenY}`;
-  if (position === lastPointer) return;
-  lastPointer = position;
-  showControls();
-});
-screenEl.addEventListener('pointerdown', showControls);
-screenEl.addEventListener('focusin', showControls);
-video.addEventListener('dblclick', toggleFullscreen);
-
-/* ── Sound and full screen ── */
-
-function toggleMute() {
-  video.muted = !video.muted;
-  if (!video.muted && video.volume === 0) video.volume = 0.5;
-}
-
-function updateVolume() {
-  const silent = video.muted || video.volume === 0;
-  setIcon($('mute-btn'), silent ? 'volume-x' : 'volume-2');
-  $('mute-btn').setAttribute('aria-label', silent ? 'Activar sonido' : 'Silenciar');
-  $('volume').value = silent ? 0 : video.volume;
-  $('volume').style.setProperty('--level', `${$('volume').value * 100}%`);
-}
-
-video.volume = prefs.read('volume', 1);
-video.addEventListener('volumechange', () => {
-  updateVolume();
-  prefs.write('volume', video.volume);
-});
-$('volume').addEventListener('input', event => {
-  video.volume = Number(event.target.value);
-  video.muted = video.volume === 0;
-});
-updateVolume();
-
-function toggleFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  // The whole TV goes full screen, so the channel list can open on top.
-  else if (tvEl.requestFullscreen) tvEl.requestFullscreen().catch(() => {});
-  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-}
-
-document.addEventListener('fullscreenchange', () => {
-  const full = Boolean(document.fullscreenElement);
-  tvEl.classList.toggle('fullscreen', full);
-  tvEl.classList.remove('guide-open');
-  setIcon($('fullscreen-btn'), full ? 'minimize' : 'maximize');
-  $('fullscreen-btn').setAttribute('aria-label', full ? 'Salir de pantalla completa' : 'Pantalla completa');
-  showControls();
-});
 
 window.addEventListener('pagehide', () => { if (player.channel) navigator.sendBeacon('/api/release', clientId); });
 // Coming back with the browser's Back button: the server already let the stream go.

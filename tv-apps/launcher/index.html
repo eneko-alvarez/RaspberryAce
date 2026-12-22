@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>AceStream TV</title>
+  <style>
+    body { margin: 0; background: #000; color: #f0f0f8; font: 600 2.2vw/1.4 sans-serif; text-align: center; }
+    p { margin: 44vh 10vw 0; }
+    small { color: #a0a0bd; font-size: 1.5vw; }
+  </style>
+</head>
+<body>
+  <p id="text"></p>
+  <!-- servers.js is written by build.sh: var SERVERS = ['http://address:8890'] -->
+  <script src="servers.js"></script>
+  <script>
+    // Opens the TV page of the first address that answers, and keeps trying.
+    var found = false;
+    var tries = 0;
+    function look() {
+      if (found) return;
+      if (tries++ > 0) {
+        document.getElementById('text').innerHTML = 'No encuentro AceStream TV en la red<br><small>Comprueba que la Raspberry está encendida. Sigo intentándolo.</small>';
+      }
+      SERVERS.forEach(function (server) {
+        var probe = new Image();
+        probe.onload = function () {
+          if (found) return;
+          found = true;
+          location.replace(server + '/tv/');
+        };
+        probe.src = server + '/favicon.svg?' + Date.now();
+      });
+      setTimeout(look, 5000);
+    }
+    look();
+    // Back closes the app (LG).
+    document.addEventListener('keydown', function (event) {
+      if (event.keyCode === 461 && window.PalmSystem) window.PalmSystem.platformBack();
+    });
+  </script>
+</body>
+</html>

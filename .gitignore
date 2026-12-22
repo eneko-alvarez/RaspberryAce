@@ -3,3 +3,4 @@
 !.env.example
 .local/
 
+webplayer/public/tv/app.js

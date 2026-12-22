@@ -11,3 +11,6 @@
 !webplayer/signal-scan.js
 !webplayer/public/
 !webplayer/public/**
+!webplayer/tv/
+!webplayer/tv/**
+webplayer/public/tv/app.js

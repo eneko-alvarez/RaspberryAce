@@ -33,8 +33,3 @@ const prefs = {
     try { localStorage.setItem(`raspberryace:${key}`, JSON.stringify(value)); } catch { /* private mode */ }
   }
 };
-
-function normalizeText(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}

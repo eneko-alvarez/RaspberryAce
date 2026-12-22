@@ -89,6 +89,7 @@ services:
 
     volumes:
       - webplayer-data:/data
+      - ./.local/tv-apps:/app/apps:ro
 
     depends_on:
       httproxy:

@@ -50,6 +50,11 @@ function applyStatus(next) {
 
 /* ── Guide ── */
 
+function normalizeText(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
 const isFavorite = id => tvStatus.favorites.includes(id);
 const inOrder = ids => ids.map(id => channelsById.get(id)).filter(Boolean);
 const byDial = (a, b) => (a.number ?? 9999) - (b.number ?? 9999);

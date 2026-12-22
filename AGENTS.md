@@ -8,6 +8,8 @@ This repository defines a RaspberryAce/AceStream Docker Compose stack. Treat the
 - `httproxy/`: HTTPAceProxy submodule used as the proxy service on port `8888`. Treat it as an external component unless the change is specifically for that codebase.
 - `webplayer/channel-guide.js`: turns the raw playlist into numbered channels, each with all its links. `webplayer/tuner.js` finds the link that works. See `docs/TV.md`.
 - `webplayer/`: Node/Express service in `webplayer/server.js`; exposes the UI and starts ffmpeg HLS streams on port `8890`.
+- `webplayer/tv/` and `webplayer/public/tv/`: page for televisions, driven with the remote. It shares `public/js/player.js` with the web page and must run on Chromium 53 (LG webOS 4). See `docs/TV_APPS.md`.
+- `tv-apps/`: minimal LG and Google TV apps that only open `/tv/`. Built into `.local/tv-apps`.
 - Static web assets live under `webplayer/public/` and `httproxy/http/`.
 
 ## Architecture Notes

@@ -446,6 +446,8 @@ app.get('/vendor/hls.js', (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400').sendFile(require.resolve('hls.js/dist/hls.min.js'));
 });
 app.use(express.static(path.join(__dirname, 'public')));
+// TV apps built by tv-apps/build.sh, to install them from the television itself.
+app.use('/apps', express.static(path.join(__dirname, 'apps')));
 
 function sendLiveFile(res, filePath) {
   res.set({

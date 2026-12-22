@@ -1,0 +1,14 @@
+{
+  "id": "com.raspberryace.tv",
+  "version": "1.0.0",
+  "vendor": "RaspberryAce",
+  "type": "web",
+  "main": "index.html",
+  "title": "AceStream TV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#000000",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": []
+}
