@@ -3,7 +3,7 @@
 const CONTROLS_HIDE_MS = 2500;
 const OSD_MS = 3500;
 const STALL_MS = 8000;
-const START_TIMEOUT_MS = 15000;
+const START_TIMEOUT_MS = 9000;
 
 const video = $('video');
 const screenEl = $('screen');
