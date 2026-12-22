@@ -61,7 +61,7 @@ los IDs pegados en el buscador.
 El motor suele responder 502 la primera vez que se le pide un infohash, mientras
 busca sus datos. Por eso ese error se reintenta una vez antes de contar como fallo.
 También se queda colgado a veces al abrir un enlace bueno: si a los 9 segundos no hay
-imagen y el enlace (o su lista) suele funcionar, se cierra y se abre una vez más.
+imagen y el enlace (o su lista) suele funcionar, se cierra y se vuelve a abrir, hasta dos veces.
 
 ## Audio
 

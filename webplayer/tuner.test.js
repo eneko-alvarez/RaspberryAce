@@ -120,7 +120,7 @@ test('a link whose metadata was not ready gets a second chance, only one', async
 });
 
 test('a stuck link is reopened if it usually works, and only then', async t => {
-  const { tuner, health, log } = setup(t, { a: ['silent', [10]], b: ['silent', [10]] });
+  const { tuner, health, log } = setup(t, { a: ['silent', ['silent', [10]]], b: ['silent', [10]] });
   health.ok({ id: 'x', provider: 'LIVE' });
   health.fail({ id: 'y', provider: 'DEAD' });
   const live = channel('uno', { id: 'a', provider: 'LIVE', height: 1080 });
@@ -128,7 +128,7 @@ test('a stuck link is reopened if it usually works, and only then', async t => {
   assert.equal(health.state('a'), 'ok');
   const dead = channel('dos', { id: 'b', provider: 'DEAD', height: 1080 });
   assert.equal((await finished(tuner, tuner.tune({ channel: dead, clientId: 'tv' }).id)).status, 'failed');
-  assert.deepEqual(log.started, ['a', 'a', 'b']);
+  assert.deepEqual(log.started, ['a', 'a', 'a', 'b']);
 });
 
 test('switching keeps the current picture until another link is ready', async t => {

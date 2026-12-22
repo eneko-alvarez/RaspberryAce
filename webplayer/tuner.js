@@ -4,6 +4,7 @@ const RACE_WIDTH = 4;
 const PATIENCE_MS = 9000;
 // The engine sometimes opens a good link and gets stuck; opening it again helps.
 const REOPEN_PAUSE_MS = 600;
+const MAX_REOPENS = 2;
 const MAX_WAIT_MS = 25000;
 // A better picture that is about to arrive is worth this short wait.
 const QUALITY_GRACE_MS = 1500;
@@ -39,7 +40,7 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
     const running = new Map();
     const pending = groups.map(group => [...group]);
     const retries = new Map();
-    const reopened = new Set();
+    const reopened = new Map(); // source id -> times
     let finished = false;
     let graceTimer = null;
     let notBefore = 0;
@@ -146,12 +147,13 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
       for (const attempt of [...running.values()]) {
         const age = Date.now() - attempt.startedAt;
         const { source } = attempt;
-        const reopen = !reopened.has(source.id) && health.isPromising(source);
+        const reopens = reopened.get(source.id) || 0;
+        const reopen = reopens < MAX_REOPENS && health.isPromising(source);
         if (attempt.info || age < (waiting || reopen ? time.patience : time.max)) continue;
         end(attempt);
         attempt.stream.stop();
         if (reopen) {
-          reopened.add(source.id);
+          reopened.set(source.id, reopens + 1);
           states.set(source.id, 'waiting');
           pending[pending.length - 1].push(source);
           notBefore = Date.now() + time.reopenPause;
