@@ -49,7 +49,6 @@ const tuner = createTuner({
   slots: PROXY_SLOTS,
   raceWidth: RACE_WIDTH,
   startStream: (source, handlers) => startHlsStream(source, HLS_DIR, handlers),
-  onTuned: channelId => sharedState.addRecent(channelId),
   onActivity: () => scan.yieldSlots()
 });
 const scan = createSignalScan({ tuner, health });
@@ -116,11 +115,11 @@ app.get('/api/guide', async (req, res) => {
 });
 
 function sharedSnapshot() {
-  const { revision, favorites, recents = [], links } = sharedState.snapshot();
+  const { revision, favorites, hiddenSections, links } = sharedState.snapshot();
   return {
     revision,
     links,
-    recents,
+    hiddenSections,
     favorites: favorites.filter(key => key.startsWith('channel:')).map(key => key.slice(8))
   };
 }
@@ -130,7 +129,7 @@ app.get('/api/status', async (req, res) => {
   try {
     const { key, channels, byId } = await getGuide();
     const shared = sharedSnapshot();
-    scan.keepFresh([...new Set([...shared.favorites, ...shared.recents])].map(id => byId.get(id)).filter(Boolean));
+    scan.keepFresh(shared.favorites.map(id => byId.get(id)).filter(Boolean));
     const signals = {};
     for (const channel of channels) {
       const signal = health.signal(channel);
@@ -232,6 +231,16 @@ app.put('/api/favorites', (req, res) => {
     return res.status(400).json({ error: 'Favorito inválido' });
   }
   sharedState.setFavorite(key, favorite);
+  res.json(sharedSnapshot());
+});
+
+// A section is a category of the guide ("cine") or a group of "Más canales" ("otros/Musica").
+app.put('/api/sections', (req, res) => {
+  const { section, hidden } = req.body || {};
+  if (typeof section !== 'string' || !/^[^\p{Cc}]{1,100}$/u.test(section) || ['favoritos', 'otros'].includes(section) || typeof hidden !== 'boolean') {
+    return res.status(400).json({ error: 'Sección no válida' });
+  }
+  sharedState.setSectionHidden(section, hidden);
   res.json(sharedSnapshot());
 });
 

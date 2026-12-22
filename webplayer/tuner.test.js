@@ -14,12 +14,11 @@ const timing = { patience: 120, max: 240, grace: 40, tick: 10, busyRetry: 20, re
 function setup(t, behaviour, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-tuner-'));
   const health = createSourceHealth(path.join(dir, 'health.json'));
-  const log = { started: [], open: new Set(), peak: 0, handlers: {}, tuned: [] };
+  const log = { started: [], open: new Set(), peak: 0, handlers: {} };
   let token = 0;
   let scan;
   const tuner = createTuner({
     health, timing: { ...timing, ...options.timing }, slots: options.slots,
-    onTuned: id => log.tuned.push(id),
     onActivity: () => scan?.yieldSlots(),
     startStream(source, handlers) {
       const name = `s${++token}`;
@@ -59,7 +58,6 @@ test('finds the only working link among many and closes the rest', async t => {
   assert.match(result.url, /^\/live\/s\d+\/index\.m3u8\?client=tv$/);
   assert.equal(log.open.size, 1);
   assert.ok(log.peak <= 4);
-  assert.deepEqual(log.tuned, ['uno']);
   assert.equal(health.state('a'), 'down');
   // A link that was only interrupted is not marked as broken.
   assert.equal(health.state('g'), 'unknown');

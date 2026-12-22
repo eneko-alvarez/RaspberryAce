@@ -9,20 +9,21 @@ const ROW = { categories: 3.4, channels: 4.6 }; // rem, as in tv.css
 let channels = [];
 let channelsById = new Map();
 let categories = [];
-let tvStatus = { favorites: [], recents: [], signals: {}, scan: { checking: null }, version: null };
+let tvStatus = { favorites: [], hiddenSections: [], signals: {}, scan: { checking: null }, version: null };
 let guideVersion = null;
 
 let mode = 'watch'; // watch, guide or bar
 let category = prefs.read('tv-category', null);
 let zapIds = []; // the list the current channel was chosen from
 let wanted = null; // channel announced on screen but not requested yet
-let lastId = null; // to come back after the TV hides the app
+let lastId = prefs.read('tv-last', null); // the TV turns on, and comes back, with this channel
 let column = 'channels';
 let channelIndex = 0;
 let actionIndex = 0;
 
 const channelById = id => channelsById.get(id);
 const signalOf = channel => tvStatus.signals[channel.id];
+const isVisible = channel => Boolean(channel) && !tvStatus.hiddenSections.includes(sectionOf(channel));
 
 /* ── Data ── */
 
@@ -53,8 +54,9 @@ async function refreshStatus() {
 /* ── What each category holds ── */
 
 function categoryRows() {
-  const used = categories.filter(item => item.id !== 'otros' && channels.some(channel => channel.category === item.id));
-  const groups = Array.from(new Set(channels.filter(channel => channel.category === 'otros').map(channel => channel.group))).sort();
+  const visible = channels.filter(isVisible);
+  const used = categories.filter(item => item.id !== 'otros' && visible.some(channel => channel.category === item.id));
+  const groups = Array.from(new Set(visible.filter(channel => channel.category === 'otros').map(channel => channel.group))).sort();
   return [{ id: 'favoritos', name: 'Favoritos' }].concat(
     used,
     groups.length ? [{ title: 'Más canales' }] : [],
@@ -64,17 +66,16 @@ function categoryRows() {
 
 function channelsOf(id) {
   if (id === 'favoritos') {
-    const favorites = tvStatus.favorites.map(channelById).filter(Boolean)
+    return tvStatus.favorites.map(channelById).filter(isVisible)
       .sort((a, b) => (a.number || 9999) - (b.number || 9999));
-    return favorites.concat(tvStatus.recents.map(channelById).filter(channel => channel && !favorites.includes(channel)));
   }
-  if (id.startsWith('otros/')) return channels.filter(channel => channel.category === 'otros' && channel.group === id.slice(6));
-  return channels.filter(channel => channel.category === id);
+  return channels.filter(channel => sectionOf(channel) === id && isVisible(channel));
 }
 
 function currentCategory() {
   if (category && categoryRows().some(row => row.id === category) && channelsOf(category).length) return category;
-  return channelsOf('favoritos').length ? 'favoritos' : 'tdt';
+  const filled = categoryRows().find(row => row.id && channelsOf(row.id).length);
+  return filled ? filled.id : 'favoritos';
 }
 
 /* ── Changing channel ── */
@@ -86,12 +87,13 @@ function zapTo(channel, list) {
   wanted = null;
   if (player.channel === channel && !player.failed) { showOsd(channel.number, channel.name); return; }
   lastId = channel.id;
+  prefs.write('tv-last', lastId);
   playChannel(channel);
 }
 
 // Going past several channels only requests the last one.
 function zapBy(step) {
-  let list = zapIds.map(channelById).filter(Boolean);
+  let list = zapIds.map(channelById).filter(isVisible);
   const current = wanted || player.channel;
   if (!list.includes(current)) list = channelsOf(currentCategory());
   if (!list.length) return;
@@ -111,14 +113,14 @@ let dialled = '';
 let dialTimer;
 function dial(digit) {
   dialled = (dialled + digit).slice(-3);
-  const match = channels.find(channel => channel.number === Number(dialled));
+  const match = channels.find(channel => channel.number === Number(dialled) && isVisible(channel));
   showOsd(dialled, match ? match.name : '');
   clearTimeout(dialTimer);
   dialTimer = setTimeout(() => {
     dialled = '';
     if (!match) { showOsd('', 'No hay canal con ese número'); return; }
     setMode('watch');
-    zapTo(match, channels.filter(channel => channel.number));
+    zapTo(match, channels.filter(channel => channel.number && isVisible(channel)));
   }, 1500);
 }
 
@@ -146,9 +148,7 @@ function openGuide() {
   category = currentCategory();
   // Open where the current channel is, if it can be found.
   const playing = player.channel;
-  if (playing && !channelsOf(category).includes(playing)) {
-    category = playing.category === 'otros' ? `otros/${playing.group}` : playing.category;
-  }
+  if (isVisible(playing) && !channelsOf(category).includes(playing)) category = sectionOf(playing);
   column = 'channels';
   channelIndex = Math.max(0, channelsOf(category).indexOf(playing));
   setMode('guide');
@@ -187,7 +187,7 @@ function renderGuide() {
       <span class="number">${escHtml(channel.number || channel.country || '')}</span><span class="logo"${logo}></span>
       <span class="name">${escHtml(channel.name)}</span>${state ? `<span class="state">${state}</span>` : signal === 'ok' ? '<span class="dot"></span>' : ''}</div>`;
   });
-  $('guide-empty').textContent = list.length ? '' : 'Aún no tienes favoritos. Añádelos con → mientras ves un canal.';
+  $('guide-empty').textContent = list.length ? '' : 'Aún no tienes favoritos. Añádelos con OK mientras ves un canal.';
 }
 
 function moveCategory(step) {
@@ -267,8 +267,9 @@ function renderBar() {
 }
 
 function openBar() {
-  if (!player.channel || player.failed) return;
-  actionIndex = 1;
+  if (!player.channel) { openGuide(); return; }
+  if (player.failed) return;
+  actionIndex = 0;
   setMode('bar');
   renderBar();
 }
@@ -303,7 +304,7 @@ const barKeys = {
 const watchKeys = {
   up: () => zapBy(-1),
   down: () => zapBy(1),
-  ok() { if (player.failed) pressButton(); else openGuide(); },
+  ok() { if (player.failed) pressButton(); else openBar(); },
   left() { if (player.failed) moveNoSignal(-1); else openGuide(); },
   right() { if (player.failed) moveNoSignal(1); else openBar(); },
   back: leave
@@ -414,7 +415,7 @@ document.addEventListener('click', event => {
     channelIndex = Number(row.dataset.index);
     pressKey(13);
   } else if (!event.target.closest('#guide, #bar')) {
-    if (mode === 'watch') { if (!player.failed) openGuide(); } else if (player.channel) setMode('watch');
+    if (mode === 'watch') { if (!player.failed) openBar(); } else if (player.channel) setMode('watch');
   }
 });
 
@@ -437,7 +438,7 @@ document.addEventListener('visibilitychange', () => {
   } else {
     refreshStatus();
     const channel = channelById(lastId);
-    if (channel) playChannel(channel);
+    if (isVisible(channel)) playChannel(channel);
   }
 });
 
@@ -454,19 +455,19 @@ async function start() {
     }
   }
   setInterval(refreshStatus, 5000);
-  const last = channelById(tvStatus.recents[0]);
-  if (!last) {
+  const last = channelById(lastId);
+  if (!isVisible(last)) {
     $('tuning').hidden = true;
     openGuide();
     return;
   }
   // Like any TV: it turns on with the last channel.
   zapTo(last, channelsOf(currentCategory()));
-  const hints = prefs.read('tv-hints', 0);
+  const hints = prefs.read('tv-hints-ok', 0);
   if (hints < 3) {
-    prefs.write('tv-hints', hints + 1);
+    prefs.write('tv-hints-ok', hints + 1);
     hinting = true;
-    toast('OK  lista de canales        ↑ ↓  cambiar de canal        →  opciones', true);
+    toast('OK  opciones        ←  lista de canales        ↑ ↓  cambiar de canal', true);
   }
 }
 start();

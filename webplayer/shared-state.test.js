@@ -36,6 +36,30 @@ test('manual IDs expire at four hours across restarts and reopening does not ext
   assert.equal(store.addCustom(id).customChannels[0].createdAt, now);
 });
 
+test('the old history of watched channels is erased from the file', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ revision: 3, favorites: ['channel:uno'], customChannels: [], recents: ['la-1', 'dos'] }));
+  const store = createSharedState(file);
+  assert.equal('recents' in store.snapshot(), false);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('la-1'), false);
+  assert.deepEqual(store.snapshot().favorites, ['channel:uno']);
+});
+
+test('hidden sections survive a restart and can be shown again', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-state-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'state.json');
+  createSharedState(file).setSectionHidden('otros/Musica', true);
+  const store = createSharedState(file);
+  store.setSectionHidden('cine', true);
+  store.setSectionHidden('cine', true);
+  assert.deepEqual(store.snapshot().hiddenSections, ['otros/Musica', 'cine']);
+  store.setSectionHidden('otros/Musica', false);
+  assert.deepEqual(createSharedState(file).snapshot().hiddenSections, ['cine']);
+});
+
 test('failed persistence does not acknowledge or retain an unsaved favorite', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-state-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -7,13 +7,13 @@ los cambios de la página llegan sin reinstalar.
 | Mando | Viendo un canal | En la lista |
 | --- | --- | --- |
 | ↑ ↓ | Canal anterior / siguiente, saltando los que no tienen señal | Moverse |
-| OK o ← | Abrir la lista | Ver ese canal / ir a categorías |
-| → | Opciones: favorito, cambiar fuente, idioma | Volver a los canales |
+| OK o → | Opciones: canales, favorito, cambiar fuente, idioma | OK: ver ese canal. →: volver a los canales |
+| ← | Abrir la lista | Ir a categorías |
 | Números, CH+ CH− | Ir a un canal, zapear | CH: página |
 | Atrás | Dos veces, salir | Cerrar la lista |
 
-Al encender pone el último canal. Al salir o cambiar de app se libera la emisión.
-VOD y Links solo están en la web.
+Al encender pone el último canal, que se guarda solo en esa tele. Al salir o cambiar de app se libera la emisión.
+VOD, Links y las secciones ocultas solo están en la web.
 
 ## Generar las apps
 

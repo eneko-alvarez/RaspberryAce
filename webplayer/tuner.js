@@ -19,7 +19,7 @@ const BROWSER_CODECS = new Set(['h264']);
 
 // Finds a working link for a channel by trying several at once, and keeps the
 // winning stream alive while somebody watches it.
-function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, timing = {}, onTuned = () => {}, onActivity = () => {} }) {
+function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, timing = {}, onActivity = () => {} }) {
   const time = {
     patience: PATIENCE_MS, max: MAX_WAIT_MS, reopenPause: REOPEN_PAUSE_MS, grace: QUALITY_GRACE_MS, rejectedGrace: REJECTED_GRACE_MS, switchLimit: SWITCH_LIMIT_MS,
     tick: 250, busyRetry: 1500, ...timing
@@ -226,7 +226,6 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
     tune.sourceId = streams.get(token).source.id;
     streams.get(token).viewers.set(tune.clientId, Date.now());
     release(tune.clientId, token);
-    onTuned(tune.channelId);
   }
 
   // reason: 'zap' (new channel), 'switch' (the viewer wants another link), 'stalled'

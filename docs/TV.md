@@ -32,12 +32,21 @@ La versión para televisores está en `/tv/`: ver [TV_APPS.md](TV_APPS.md).
 - `hls-stream.js`: un proceso ffmpeg por fuente abierta.
 - `source-health.js`: recuerda qué enlaces y qué listas funcionan
   (`/data/source-health.json`) para empezar por ellos.
-- `signal-scan.js`: «Comprobar señal». Además revisa favoritos y vistos hace poco
+- `signal-scan.js`: «Comprobar señal». Además revisa los favoritos
   cada 30 minutos, solo si nadie está viendo nada.
 
 `PROXY_SLOTS` (5) debe coincidir con `MAX_CONCURRENT_CHANNELS` del proxy.
 `RACE_WIDTH` (4) es cuántas fuentes se prueban a la vez: con 8 el motor se
 satura y fallan enlaces buenos.
+
+## Secciones ocultas
+
+La rueda de la cabecera elige qué secciones se ocultan, para todos los dispositivos.
+Sus canales desaparecen de la tele y, en la web, de las listas, el buscador, los
+números y los favoritos; quedan reunidos en el grupo «.» de «Más canales».
+Es discreción, no control de acceso: cualquiera en la red puede abrir la web.
+
+No se guarda historial de canales vistos.
 
 ## Cortes
 

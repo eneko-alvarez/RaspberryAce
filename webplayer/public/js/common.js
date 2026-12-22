@@ -33,3 +33,8 @@ const prefs = {
     try { localStorage.setItem(`raspberryace:${key}`, JSON.stringify(value)); } catch { /* private mode */ }
   }
 };
+
+// Sections that can be hidden: a category, or a group of "Más canales".
+function sectionOf(channel) {
+  return channel.category === 'otros' ? `otros/${channel.group}` : channel.category;
+}

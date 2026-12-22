@@ -2,7 +2,7 @@
 let channels = [];
 let channelsById = new Map();
 let categories = [];
-let tvStatus = { revision: -1, favorites: [], recents: [], links: [], signals: {}, scan: { job: null, checking: null }, version: null };
+let tvStatus = { revision: -1, favorites: [], hiddenSections: [], links: [], signals: {}, scan: { job: null, checking: null }, version: null };
 let guideVersion = null;
 let guideError = '';
 let appMode = 'live';
@@ -36,7 +36,7 @@ async function refreshStatus() {
 }
 
 function applyStatus(next) {
-  const changed = next.favorites.join() !== tvStatus.favorites.join() || next.recents.join() !== tvStatus.recents.join();
+  const changed = next.favorites.join() !== tvStatus.favorites.join() || next.hiddenSections.join() !== tvStatus.hiddenSections.join();
   const signalsChanged = JSON.stringify(next.signals) !== JSON.stringify(tvStatus.signals);
   tvStatus = next;
   externalLinks = next.links;
@@ -59,16 +59,36 @@ const isFavorite = id => tvStatus.favorites.includes(id);
 const inOrder = ids => ids.map(id => channelsById.get(id)).filter(Boolean);
 const byDial = (a, b) => (a.number ?? 9999) - (b.number ?? 9999);
 const isDown = channel => tvStatus.signals[channel.id] === 'down';
+const isHidden = channel => tvStatus.hiddenSections.includes(sectionOf(channel));
+// Group of "Más canales" that holds whatever is hidden. Only this page has it.
+const HIDDEN_GROUP = '.';
+
+function visibleCategories() {
+  return categories.filter(item => channels.some(channel => channel.category === item.id && (item.id === 'otros' || !isHidden(channel))));
+}
 
 function currentCategory() {
   const wanted = view.category;
-  if (wanted === 'favoritos' || channels.some(channel => channel.category === wanted)) return wanted;
-  return tvStatus.favorites.length || tvStatus.recents.length ? 'favoritos' : 'futbol';
+  const visible = visibleCategories();
+  if (wanted === 'favoritos' || visible.some(item => item.id === wanted)) return wanted;
+  return tvStatus.favorites.length || !visible.length ? 'favoritos' : visible[0].id;
 }
 
 function groupNames() {
-  return [...new Set(channels.filter(channel => channel.category === 'otros').map(channel => channel.group))]
+  const names = [...new Set(channels.filter(channel => channel.category === 'otros' && !isHidden(channel)).map(channel => channel.group))]
     .sort((a, b) => a.localeCompare(b, 'es'));
+  return channels.some(isHidden) ? [...names, HIDDEN_GROUP] : names;
+}
+
+// Name of a section as the guide shows it.
+function sectionName(section) {
+  return section.startsWith('otros/') ? section.slice(6) : categories.find(item => item.id === section)?.name || section;
+}
+
+function sectionIds() {
+  const ids = new Set(channels.map(sectionOf));
+  const groups = [...ids].filter(id => id.startsWith('otros/')).sort((a, b) => a.localeCompare(b, 'es'));
+  return [...categories.map(item => item.id).filter(id => ids.has(id)), ...groups];
 }
 
 // What the list shows now: [{ title, channels }]
@@ -76,19 +96,21 @@ function guideSections() {
   const query = $('search').value.trim();
   if (appMode === 'live' && query) {
     const words = normalizeText(query).split(' ').filter(Boolean);
-    const matches = channels.filter(channel => String(channel.number) === query || (words.length && words.every(word => channel.text.includes(word))));
+    const matches = channels.filter(channel => !isHidden(channel)).filter(channel => String(channel.number) === query || (words.length && words.every(word => channel.text.includes(word))));
     return [{ title: '', channels: matches, search: true }];
   }
   const category = currentCategory();
   if (category === 'favoritos') {
-    const favorites = inOrder(tvStatus.favorites).sort(byDial);
-    const recents = inOrder(tvStatus.recents).filter(channel => !isFavorite(channel.id));
-    return [{ title: 'Favoritos', channels: favorites, favorites: true }, ...(recents.length ? [{ title: 'Vistos hace poco', channels: recents }] : [])];
+    return [{ title: '', channels: inOrder(tvStatus.favorites).filter(channel => !isHidden(channel)).sort(byDial), favorites: true }];
   }
   const list = channels.filter(channel => channel.category === category);
   if (category !== 'otros') return [{ title: '', channels: list }];
   const groups = groupNames();
   const group = groups.includes(view.group) ? view.group : groups.includes('Deportes') ? 'Deportes' : groups[0];
+  if (group === HIDDEN_GROUP) {
+    return sectionIds().filter(section => tvStatus.hiddenSections.includes(section))
+      .map(section => ({ title: sectionName(section), channels: channels.filter(channel => sectionOf(channel) === section), group }));
+  }
   return [{ title: '', channels: list.filter(channel => channel.group === group), group }];
 }
 
@@ -126,7 +148,7 @@ function renderGuide() {
   const [first] = sections;
   const chip = (id, name, active, kind) => `<button class="chip" type="button" data-${kind}="${escHtml(id)}" aria-pressed="${active}">${escHtml(name)}</button>`;
   const category = first.search ? null : currentCategory();
-  $('categories').innerHTML = [{ id: 'favoritos', name: 'Favoritos' }, ...categories.filter(item => channels.some(channel => channel.category === item.id))]
+  $('categories').innerHTML = [{ id: 'favoritos', name: 'Favoritos' }, ...visibleCategories()]
     .map(item => chip(item.id, item.name, item.id === category, 'category')).join('');
   $('groups').hidden = !first.group;
   $('groups').innerHTML = first.group ? groupNames().map(name => chip(name, name, name === first.group, 'group')).join('') : '';
@@ -148,7 +170,7 @@ function renderGuide() {
     if (section.rows.length) return `${title}<ul class="rows">${section.rows.map(rowHtml).join('')}</ul>`;
     if (section.search) return `<div class="empty"><p>No hay ningún canal con “${escHtml(query)}”.</p></div>`;
     if (section.channels.length) return `${title}<div class="empty"><p>Ningún canal de esta sección tiene señal ahora.</p><button class="btn" type="button" data-show-down>Mostrar todos</button></div>`;
-    if (section.favorites) return `${title}<div class="empty"><p>Pulsa el corazón de un canal para tenerlo aquí.</p><button class="btn primary" type="button" data-category="futbol">Ver canales de fútbol</button></div>`;
+    if (section.favorites) return `${title}<div class="empty"><p>Pulsa el corazón de un canal para tenerlo aquí.</p><button class="btn primary" type="button" data-category="${escHtml(visibleCategories()[0]?.id || 'otros')}">Ver canales</button></div>`;
     return '';
   }).join('');
   updateSignals();
@@ -206,7 +228,7 @@ async function toggleScan() {
 
 function selectView(category, group = null) {
   view = { category, group };
-  prefs.write('view', view);
+  if (group !== HIDDEN_GROUP) prefs.write('view', view); // the page never opens there by itself
   $('search').value = '';
   renderGuide();
   $('guide-list').scrollTop = 0;
@@ -219,6 +241,25 @@ async function toggleFavorite(id) {
     applyStatus({ ...tvStatus, ...await api('/api/favorites', { key: `channel:${id}`, favorite }, 'PUT') });
   } catch (error) {
     $('scan-status').textContent = `No se pudo guardar el favorito: ${error.message}`;
+  }
+}
+
+/* ── Settings ── */
+
+function renderSettings() {
+  const ids = sectionIds();
+  const row = id => `<label class="setting"><input type="checkbox" data-section="${escHtml(id)}"${tvStatus.hiddenSections.includes(id) ? ' checked' : ''}><span>${escHtml(sectionName(id))}</span><span class="muted">${channels.filter(channel => sectionOf(channel) === id).length}</span></label>`;
+  const block = (title, list) => list.length ? `<fieldset><legend>${title}</legend>${list.map(row).join('')}</fieldset>` : '';
+  $('settings-sections').innerHTML = block('Principales', ids.filter(id => id !== 'custom' && !id.startsWith('otros/'))) + block('Más canales', ids.filter(id => id.startsWith('otros/')));
+}
+
+async function toggleSection(input) {
+  $('settings-error').textContent = '';
+  try {
+    applyStatus({ ...tvStatus, ...await api('/api/sections', { section: input.dataset.section, hidden: input.checked }, 'PUT') });
+  } catch (error) {
+    input.checked = !input.checked;
+    $('settings-error').textContent = `No se ha podido guardar: ${error.message}`;
   }
 }
 
@@ -256,7 +297,7 @@ let dialled = '';
 let dialTimer;
 function dial(digit) {
   dialled = (dialled + digit).slice(-3);
-  const match = channels.find(channel => channel.number === Number(dialled));
+  const match = channels.find(channel => channel.number === Number(dialled) && !isHidden(channel));
   showOsd(dialled, match?.name || '');
   clearTimeout(dialTimer);
   dialTimer = setTimeout(() => {
@@ -339,6 +380,7 @@ function setAppMode(mode) {
   }
   $('search').value = '';
   $('search-wrap').hidden = appMode === 'links';
+  $('settings-btn').hidden = appMode !== 'live';
   $('search').placeholder = matchMedia('(max-width: 599px)').matches ? 'Buscar…' : appMode === 'vod' ? 'Buscar película o serie…' : 'Buscar canal o pegar ID…';
   $('channel-count').textContent = '';
   history.replaceState(null, '', appMode === 'live' ? location.pathname : `#${appMode}`);
@@ -387,6 +429,11 @@ document.addEventListener('click', event => {
   else if (target('[data-show-down]')) { hideDown = false; $('hide-down').checked = false; prefs.write('hide-down', false); renderGuide(); }
 });
 
+$('settings-btn').addEventListener('click', () => { $('settings-error').textContent = ''; renderSettings(); $('settings').showModal(); });
+$('settings-close').addEventListener('click', () => $('settings').close());
+$('settings').addEventListener('change', event => { if (event.target.dataset.section) toggleSection(event.target); });
+// The click on the dialog itself is the click outside its contents.
+$('settings').addEventListener('click', event => { if (event.target === $('settings')) $('settings').close(); });
 $('now-favorite').addEventListener('click', () => toggleFavorite(player.channel.id));
 $('retry-btn').addEventListener('click', () => { player.recoveries = []; playChannel(player.channel); });
 $('skip-btn').addEventListener('click', () => zapBy(1));
@@ -421,7 +468,7 @@ $('search').addEventListener('keydown', event => {
 
 // The keyboard works like a remote control.
 document.addEventListener('keydown', event => {
-  if (appMode !== 'live' || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (appMode !== 'live' || $('settings').open || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.matches('input:not([type="checkbox"]), textarea, select')) return;
   if (/^\d$/.test(event.key)) { dial(event.key); return; }
   if (event.key === '/') { event.preventDefault(); $('search').focus(); return; }

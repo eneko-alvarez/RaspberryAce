@@ -7,7 +7,7 @@ const CUSTOM_TTL_MS = 4 * 60 * 60 * 1000;
 
 function createSharedState(file, now = Date.now) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let state = { revision: 0, favorites: [], customChannels: [], links: [] };
+  let state = { revision: 0, favorites: [], customChannels: [], links: [], hiddenSections: [] };
   try {
     state = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Number.isSafeInteger(state.revision) || !Array.isArray(state.favorites) || !Array.isArray(state.customChannels)) {
@@ -18,6 +18,7 @@ function createSharedState(file, now = Date.now) {
   }
 
   if (!Array.isArray(state.links)) state.links = [];
+  if (!Array.isArray(state.hiddenSections)) state.hiddenSections = [];
 
   function commit(next) {
     next.revision = state.revision + 1;
@@ -25,6 +26,12 @@ function createSharedState(file, now = Date.now) {
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(next), { mode: 0o600 });
     fs.renameSync(`${file}.tmp`, file);
     state = next;
+  }
+
+  // Earlier versions kept the last channels watched.
+  if (state.recents) {
+    const { recents, ...rest } = state;
+    commit(rest);
   }
 
   function snapshot() {
@@ -51,9 +58,10 @@ function createSharedState(file, now = Date.now) {
       if (!fs.existsSync(`${file}.v1`)) fs.copyFileSync(file, `${file}.v1`);
       commit({ ...state, favorites: unique });
     },
-    addRecent(id) {
-      const recents = [id, ...(state.recents || []).filter(other => other !== id)].slice(0, 8);
-      if (recents.join('\n') !== (state.recents || []).join('\n')) commit({ ...state, recents });
+    setSectionHidden(section, hidden) {
+      const hiddenSections = state.hiddenSections.filter(other => other !== section);
+      if (hidden) hiddenSections.push(section);
+      commit({ ...state, hiddenSections });
     },
     getMatchSource() {
       return state.matchSource;

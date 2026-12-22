@@ -23,7 +23,7 @@ This repository defines a RaspberryAce/AceStream Docker Compose stack. Treat the
   first with decodable video. `PROXY_SLOTS` (5) must match `MAX_CONCURRENT_CHANNELS`
   in `httproxy`. Results are remembered in `/data/source-health.json`.
 - `webplayer/signal-scan.js` checks channels on request and, every 30 minutes and
-  only while nothing is playing, favourites and recent channels.
+  only while nothing is playing, favourites.
 
 ## Build, Test, and Development Commands
 

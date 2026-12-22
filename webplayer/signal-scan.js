@@ -73,7 +73,7 @@ function createSignalScan({ tuner, health, now = Date.now, tick = 1000 }) {
       }
       return this.snapshot();
     },
-    // Keeps favourites and recent channels fresh while the page is open.
+    // Keeps favourites fresh while the page is open.
     keepFresh(channels) {
       for (const channel of channels) {
         if (now() - (autoCheckedAt.get(channel.id) || 0) < AUTO_EVERY_MS) continue;
