@@ -1,8 +1,8 @@
 services:
   webplayer:
     build:
-      context: ./webplayer
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: webplayer/Dockerfile
     container_name: webplayer
     ports:
       - "8890:8890"
@@ -16,6 +16,9 @@ services:
       - TMDB_REGION=${TMDB_REGION:-ES}
       - VOD_PROVIDER_BASE_URL=${VOD_PROVIDER_BASE_URL:-https://api.eneko.com}
       - VOD_PROVIDER_TOKEN=${VOD_PROVIDER_TOKEN:-}
+    volumes:
+      - webplayer-data:/data
+
     restart: unless-stopped
     networks:
       - aceproxy-net
@@ -23,3 +26,6 @@ services:
 networks:
   aceproxy-net:
     driver: bridge
+
+volumes:
+  webplayer-data:

@@ -1,0 +1,4 @@
+# Daily eligibility check; the script enforces a minimum 14-day interval.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+30 4 * * * root /usr/local/libexec/acestream-cache-cleanup.py 2>&1 | /usr/bin/logger -t acestream-cache-cleanup

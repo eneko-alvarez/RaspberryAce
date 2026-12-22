@@ -2,14 +2,13 @@ DEV_COMPOSE=docker compose -f docker-compose.dev.yml
 
 .PHONY: up all-up down restart status logs logs-engine logs-proxy logs-webplayer logs-vod update update-channels \
 	ace-up ace-down ace-restart ace-logs vod-up vod-down vod-restart vod-status vod-logs \
-	peer-up peer-logs dev-up dev-down dev-restart dev-status dev-logs
+	dev-up dev-down dev-restart dev-status dev-logs
 
 up:
-	docker compose up -d --build
+	docker compose up -d
 	@echo "Stack completo arriba"
 	@echo "Webplayer: http://127.0.0.1:8890/"
 	@echo "HTTPAceProxy: http://127.0.0.1:8888/stat"
-	@echo "Peer checker: http://127.0.0.1:8889/status"
 
 all-up: up
 
@@ -82,13 +81,6 @@ vod-status:
 
 vod-logs:
 	$(DEV_COMPOSE) logs -f webplayer
-
-peer-up:
-	docker compose up -d --build peer-checker
-	@echo "Peer checker arriba → http://127.0.0.1:8889/status"
-
-peer-logs:
-	docker compose logs -f peer-checker
 
 dev-up:
 	$(DEV_COMPOSE) up -d --build --remove-orphans

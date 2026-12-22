@@ -2,8 +2,14 @@ let allChannels = [];
 let grouped = {};
 let subgrouped = {};
 let customChannels = [];
+let externalLinks = [];
+let linkMatches = [];
+let linkMatchesStatus = '';
+let linkMatchesRequest;
+let channelLoadStatus = 'loading';
 let currentView = { type: 'favorites', group: null, subgroup: null };
 let hls = null;
+const recoveredHls = new WeakSet();
 let liveStateTimer = null;
 let controlsHideTimer = null;
 let streamLoadTimer = null;
@@ -25,7 +31,138 @@ const streamErrorEl = document.getElementById('stream-error');
 const FAVORITES_KEY = 'raspberryace:favorites:v1';
 const VOD_CONTINUE_KEY = 'raspberryace:vod-continue:v1';
 const STREAM_RECONNECT_DELAY_MS = 1000;
-let favoriteKeys = loadFavoriteKeys();
+let favoriteKeys = new Set();
+let sharedRevision = -1;
+let sharedRefreshPending = false;
+let peerState = { results: {}, job: null, ttlMs: 120000 };
+let peerRequestPending = false;
+let peerActionPending = false;
+let peerActionRevision = 0;
+let peerNotice = '';
+const PEER_PREFS_KEY = 'raspberryace:peer-check:v1';
+let peerPrefs = { range: 'all', autoPlay: false };
+try { peerPrefs = { ...peerPrefs, ...JSON.parse(localStorage.getItem(PEER_PREFS_KEY) || '{}') }; } catch {}
+let peerAutoPlayJobId = null;
+
+function setPeerPref(key, value) {
+  peerPrefs[key] = value;
+  try { localStorage.setItem(PEER_PREFS_KEY, JSON.stringify(peerPrefs)); } catch {}
+  updatePeerDisplay();
+}
+
+// Same thirds as sliceRange() in peer-checks.js, labelled with card numbers.
+function peerRangeOptions(count) {
+  const size = Math.ceil(count / 3);
+  const options = [['all', `Todos · ${count}`]];
+  if (count >= 6) {
+    for (let part = 1; part <= 3; part++) {
+      const from = (part - 1) * size + 1;
+      const to = Math.min(part * size, count);
+      if (from <= to) options.push([String(part), `${from}–${to}`]);
+    }
+  }
+  return options;
+}
+
+function peerRangeLabel(job) {
+  if (!job || job.range === 'all') return '';
+  const count = (subgrouped[job.group]?.[job.subgroup] || []).length;
+  const option = peerRangeOptions(count).find(([value]) => value === job.range);
+  return option ? `canales ${option[1]} · ` : '';
+}
+
+function maybeAutoPlayPeerResult() {
+  const job = peerState.job;
+  if (!job || job.id !== peerAutoPlayJobId || ['running', 'cancelling'].includes(job.status)) return;
+  peerAutoPlayJobId = null;
+  if (job.status !== 'found' || !job.foundId) return;
+  const list = subgrouped[job.group]?.[job.subgroup] || allChannels;
+  const ch = list.find(item => (item.contentId || '').toLowerCase() === job.foundId);
+  if (ch) playChannel(ch);
+}
+
+function peerToolbarHtml() {
+  return '<div id="peer-toolbar" class="peer-toolbar"></div>';
+}
+
+function updatePeerDisplay() {
+  const toolbar = document.getElementById('peer-toolbar');
+  const job = peerState.job;
+  const busy = job && ['running', 'cancelling'].includes(job.status);
+  if (toolbar) {
+    const matching = job && job.group === currentView.group && job.subgroup === currentView.subgroup;
+    const found = getCurrentChannels().filter(ch => peerState.results[(ch.contentId || '').toLowerCase()]?.tier === 'green').length;
+    const progress = job ? `${job.completed}/${job.total} IDs${matching ? '' : ' · ' + job.group + ' / ' + job.subgroup}` : '';
+    const status = { cancelling: 'Cancelando · ', cancelled: 'Cancelado · ', found: 'Vídeo encontrado · ' }[job?.status] || (busy ? 'Comprobando · ' : 'Comprobado · ');
+    const message = peerNotice || (busy || matching ? status + peerRangeLabel(job) + progress : 'Solo este subgrupo · un canal cada vez');
+    const options = peerRangeOptions(getCurrentChannels().length);
+    const range = options.some(([value]) => value === peerPrefs.range) ? peerPrefs.range : 'all';
+    const locked = busy || peerActionPending;
+    const rangeSelect = options.length > 1 ? `<select aria-label="Canales a comprobar" onchange="setPeerPref('range', this.value)" ${locked ? 'disabled' : ''}>${options.map(([value, label]) => `<option value="${value}"${value === range ? ' selected' : ''}>${escHtml(label)}</option>`).join('')}</select>` : '';
+    const autoPlay = `<label class="peer-option"><input type="checkbox" onchange="setPeerPref('autoPlay', this.checked)" ${peerPrefs.autoPlay ? 'checked' : ''} ${locked ? 'disabled' : ''}>Abrir el primero con vídeo</label>`;
+    const toolbarHtml = `<div class="peer-actions"><button type="button" onclick="startPeerCheck()" ${locked ? 'disabled' : ''}>Check peers</button>${rangeSelect}${autoPlay}${busy ? `<button type="button" onclick="cancelPeerCheck()" ${job.status === 'cancelling' || peerActionPending ? 'disabled' : ''}>Cancelar</button>` : ''}<span role="status">${escHtml(message)}${found ? ` · ${found} con vídeo comprobado` : ''}</span></div><div class="peer-legend"><span class="peer-badge peer-green">Vídeo comprobado</span> · <span class="peer-badge peer-yellow">Arranque parcial/lento</span> · <span class="peer-badge peer-red">Sin vídeo</span> · Gris: sin comprobar o error. Atenuado: más de 2 min.</div>`;
+    if (toolbar.dataset.rendered !== toolbarHtml) {
+      toolbar.innerHTML = toolbarHtml;
+      toolbar.dataset.rendered = toolbarHtml;
+    }
+  }
+  document.querySelectorAll('[data-peer-id]').forEach(el => {
+    const checking = busy && job.currentId === el.dataset.peerId;
+    const result = checking && job.currentResult ? job.currentResult : peerState.results[el.dataset.peerId];
+    const stale = result && Date.now() - result.checkedAt >= peerState.ttlMs;
+    const tier = result ? result.tier : 'unknown';
+    const time = result ? new Date(result.checkedAt).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const label = !el.dataset.peerId ? 'Sin ID AceStream' : checking ? (result?.tier === 'green' ? 'Vídeo detectado…' : result?.tier === 'yellow' ? 'Recibiendo vídeo…' : 'Comprobando…') : !result ? 'Sin comprobar' : `${result.reason || 'Sin medida fiable'} · ${time}${stale ? ' · anterior' : ''}`;
+    el.className = `peer-badge peer-${tier}${stale ? ' peer-stale' : ''}${checking ? ' peer-checking' : ''}`;
+    el.textContent = label;
+    el.title = result ? `${label}${result.peers == null ? '' : ` · ${result.peers} peers`}${result.infrastructureError ? ' · ' + result.infrastructureError : ''}` : label;
+  });
+}
+
+async function refreshPeerChecks() {
+  if (appMode !== 'live' || (currentView.type !== 'subgroup' && !['running', 'cancelling'].includes(peerState.job?.status)) || document.hidden || peerRequestPending || peerActionPending) return;
+  peerRequestPending = true;
+  const revision = peerActionRevision;
+  try {
+    const res = await fetch('/api/peer-checks', { cache: 'no-store' });
+    if (!res.ok) throw new Error('No se pudo consultar la comprobación');
+    const data = await res.json();
+    if (revision === peerActionRevision) { peerState = data; peerNotice = ''; maybeAutoPlayPeerResult(); }
+  } catch (error) { if (revision === peerActionRevision) peerNotice = error.message; }
+  finally { peerRequestPending = false; updatePeerDisplay(); }
+}
+
+async function peerAction(path, body) {
+  if (peerActionPending) return;
+  peerActionPending = true;
+  peerActionRevision++;
+  updatePeerDisplay();
+  try {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'No se pudo iniciar la comprobación');
+    peerState = data;
+    peerNotice = '';
+    return data;
+  } catch (error) { peerNotice = error.message; }
+  finally { peerActionPending = false; updatePeerDisplay(); }
+}
+
+async function startPeerCheck() {
+  if (currentView.type !== 'subgroup') return;
+  const options = peerRangeOptions(getCurrentChannels().length);
+  const range = options.some(([value]) => value === peerPrefs.range) ? peerPrefs.range : 'all';
+  const data = await peerAction('/api/peer-checks', { group: currentView.group, subgroup: currentView.subgroup, range, stopOnGreen: peerPrefs.autoPlay });
+  // Only the browser that started the check opens the channel.
+  if (data?.job?.stopOnGreen) {
+    peerAutoPlayJobId = data.job.id;
+    maybeAutoPlayPeerResult();
+  }
+}
+
+function cancelPeerCheck() { peerAutoPlayJobId = null; return peerAction('/api/peer-checks/cancel'); }
+setInterval(refreshPeerChecks, 1000);
+
 
 function toggleSidebar() { sidebarEl.classList.toggle('open'); }
 
@@ -179,16 +316,23 @@ async function loadChannels() {
     grouped = data.grouped;
     subgrouped = data.subgrouped || {};
     syncCustomGroup();
-    document.getElementById('channel-count').textContent = `${data.total} canales`;
+    document.getElementById('channel-count').textContent = `${allChannels.length} canales`;
     renderGroups();
     renderCurrentView();
-    document.getElementById('loading-state').style.display = 'none';
-    document.getElementById('content').style.display = 'block';
+    channelLoadStatus = 'ready';
   } catch(e) {
-    document.getElementById('loading-state').style.display = 'none';
-    document.getElementById('error-state').style.display = 'block';
+    channelLoadStatus = 'error';
     document.getElementById('error-msg').textContent = e.message;
+  } finally {
+    updateLiveContentVisibility();
   }
+}
+
+function updateLiveContentVisibility() {
+  const links = currentView.type === 'links';
+  document.getElementById('loading-state').style.display = !links && channelLoadStatus === 'loading' ? '' : 'none';
+  document.getElementById('error-state').style.display = !links && channelLoadStatus === 'error' ? 'block' : 'none';
+  document.getElementById('content').style.display = links || channelLoadStatus === 'ready' ? 'block' : 'none';
 }
 
 function renderGroups() {
@@ -206,7 +350,8 @@ function renderGroups() {
   }
 
   const groups = Object.keys(grouped);
-  ul.innerHTML = viewLi('favorites', null, null, `♥ Favoritos <span style="color:#555;font-size:11px">(${favoritesCount})</span>`)
+  ul.innerHTML = viewLi('links', null, null, `↗ Links`)
+    + viewLi('favorites', null, null, `♥ Favoritos <span style="color:#555;font-size:11px">(${favoritesCount})</span>`)
     + viewLi('all', null, null, '🎬 Todos')
     + groups.map(g => viewLi('group', g, null, `${escHtml(g)} <span style="color:#555;font-size:11px">(${grouped[g].length})</span>`)).join('');
 }
@@ -222,12 +367,15 @@ function isCurrentView(type, group, subgroup) {
 }
 
 function selectView(type, group, subgroup, el) {
+  if (type === 'links') document.getElementById('search').value = '';
   currentView = { type, group, subgroup };
+  updateLiveContentVisibility();
   document.querySelectorAll('#group-list li').forEach(l => l.classList.remove('active'));
   if (el) el.classList.add('active');
   if (window.innerWidth <= 640) sidebarEl.classList.remove('open');
   renderGroups();
   renderCurrentView();
+  if (type === 'links') void refreshLinkMatches();
 }
 
 function renderCurrentView() {
@@ -235,9 +383,12 @@ function renderCurrentView() {
   if (q) { onSearch(q); return; }
   const channels = getCurrentChannels();
   renderGrid(currentView, channels);
+  updatePeerDisplay();
+  if (currentView.type === 'subgroup') void refreshPeerChecks();
 }
 
 function getCurrentChannels() {
+  if (currentView.type === 'links') return externalLinks;
   if (currentView.type === 'favorites') return getFavoriteChannels();
   if (currentView.type === 'all') return allChannels;
   if (currentView.type === 'subgroup') return subgrouped[currentView.group]?.[currentView.subgroup] || [];
@@ -247,6 +398,27 @@ function getCurrentChannels() {
 
 function renderGrid(view, channels) {
   const content = document.getElementById('content');
+  if (view.type === 'links') {
+    content.innerHTML = `<section class="live-section">
+      <div class="section-heading"><h3>Links</h3><div class="live-chip-row"><button class="live-chip" type="button" onclick="document.getElementById('link-form').hidden = false; document.getElementById('link-name').focus()">+ Añadir</button><button class="live-chip" type="button" onclick="openLinkSettings()">Ajustes</button></div></div>
+      <form id="link-form" class="link-form" hidden onsubmit="addExternalLink(event)">
+        <label>Nombre<input id="link-name" name="name" required maxlength="120" autocomplete="off"></label>
+        <label>Enlace HTTPS<input name="url" type="url" required maxlength="4096" placeholder="https://…"></label>
+        <button class="live-chip" type="submit">Guardar</button>
+        <button class="live-chip" type="button" onclick="this.form.hidden = true">Cancelar</button>
+        <p class="link-error" role="alert"></p>
+      </form>
+      <form id="link-settings" class="link-form" hidden onsubmit="saveLinkSettings(event)">
+        <label>URL de la agenda<input name="url" type="url" required maxlength="4096"></label>
+        <button class="live-chip" type="submit">Guardar</button>
+        <button class="live-chip" type="button" onclick="this.form.hidden = true">Cancelar</button>
+        <p class="link-error" role="alert"></p>
+      </form>
+      <div id="link-matches">${linkMatchesHtml()}</div>
+      <div class="channel-grid">${channels.map((ch, index) => cardHtml(ch, index)).join('')}</div>
+    </section>`;
+    return;
+  }
   const hero = liveHeroHtml(view, channels);
   if (!channels.length) {
     content.innerHTML = `${hero}<section class="live-section"><div class="empty-state">Sin canales en esta selección.</div></section>`;
@@ -263,7 +435,7 @@ function renderGrid(view, channels) {
   } else if (view.type === 'favorites') {
     content.innerHTML = `${hero}<section class="live-section"><div class="section-heading"><h3>Favoritos</h3><span>${channels.length} canales</span></div><div class="channel-grid">${channels.map(ch => cardHtml(ch)).join('')}</div></section>`;
   } else if (view.type === 'subgroup') {
-    content.innerHTML = `${hero}<section class="live-section"><div class="section-heading"><h3>${escHtml(view.group)} / ${escHtml(view.subgroup)}</h3><span>${channels.length} canales</span></div><div class="channel-grid">${channels.map(ch => cardHtml(ch)).join('')}</div></section>`;
+    content.innerHTML = `${hero}<section class="live-section"><div class="section-heading"><h3>${escHtml(view.group)} / ${escHtml(view.subgroup)}</h3><span>${channels.length} canales</span></div>${peerToolbarHtml()}<div class="channel-grid">${channels.map(ch => cardHtml(ch)).join('')}</div></section>`;
   } else {
     content.innerHTML = `${hero}<section class="live-section"><div class="section-heading"><h3>${escHtml(view.group)}</h3><span>${channels.length} canales</span></div><div class="channel-grid">${channels.map(ch => cardHtml(ch)).join('')}</div></section>`;
   }
@@ -289,7 +461,7 @@ function liveHeroHtml(view, channels) {
 }
 
 function liveViewTitle(view) {
-  if (view.type === 'favorites') return 'Tus canales guardados';
+  if (view.type === 'favorites') return 'Favoritos compartidos';
   if (view.type === 'all') return 'Todos los directos';
   if (view.type === 'search') return 'Buscar directos';
   if (view.type === 'subgroup') return view.subgroup;
@@ -301,6 +473,7 @@ function liveViewSubtitle(view, channels) {
   if (view.type === 'favorites') return count ? `${count} canales listos para abrir en directo.` : 'Marca canales como favoritos para tenerlos siempre arriba.';
   if (view.type === 'search') return `${count} coincidencias encontradas en la lista actual de canales.`;
   if (view.type === 'subgroup') return `${count} canales dentro de ${view.group}, manteniendo la clasificación actual.`;
+  if (view.group === 'Custom') return `${count} IDs compartidos entre dispositivos. Se eliminan automáticamente a las 4 horas de añadirlos.`;
   if (view.type === 'group') return `${count} canales en esta categoría. Usa los subgrupos para afinar la lista.`;
   return `${allChannels.length} canales disponibles, organizados por categorías y subgrupos.`;
 }
@@ -311,7 +484,8 @@ function liveGroupChipsHtml() {
   return `<div class="live-chip-row">${groups.map(group => `<button class="live-chip" type="button" onclick="selectView('group', ${jsArg(group)}, null)">${escHtml(group)}</button>`).join('')}</div>`;
 }
 
-function livePreviewHtml(ch) {
+function livePreviewHtml(ch, index) {
+  if (ch.url) return `<a class="live-preview-card external-link" href="${escHtml(ch.url)}" target="_blank" rel="noopener noreferrer"><span>${index + 1}</span><span>${escHtml(ch.name)}</span></a>`;
   const logo = ch.logo
     ? `<img src="${escHtml(ch.logo)}" alt="" onerror="this.style.display='none'">`
     : '<span>TV</span>';
@@ -321,7 +495,12 @@ function livePreviewHtml(ch) {
   </button>`;
 }
 
-function cardHtml(ch) {
+function cardHtml(ch, index = 0) {
+  if (ch.url) return `<a class="channel-card external-link" href="${escHtml(ch.url)}" target="_blank" rel="noopener noreferrer">
+    <div class="ch-logo-placeholder link-number">${index + 1}</div>
+    <span class="peer-badge">Enlace externo ↗</span>
+    <div class="ch-name" title="Caduca: ${escHtml(new Date(ch.expiresAt).toLocaleString())}">${escHtml(ch.name)}</div>
+  </a>`;
   const favorite = isFavorite(ch);
   const logo = ch.logo
     ? `<img class="ch-logo" src="${escHtml(ch.logo)}" alt="" onerror="this.outerHTML='<div class=ch-logo-placeholder>📺</div>'">`
@@ -329,7 +508,8 @@ function cardHtml(ch) {
   return `<div class="channel-card" onclick="playChannel(${jsArg(ch)})">
     <button class="favorite-btn${favorite ? ' active' : ''}" type="button" title="${favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}" aria-label="${favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}" onclick="toggleFavorite(event, ${jsArg(ch)})">${favorite ? '♥' : '♡'}</button>
     ${logo}
-    <div class="ch-name">${escHtml(ch.name)}</div>
+    <span class="peer-badge peer-unknown" data-peer-id="${escHtml((ch.contentId || '').toLowerCase())}">Sin comprobar</span>
+    <div class="ch-name"${ch.expiresAt ? ` title="Caduca: ${escHtml(new Date(ch.expiresAt).toLocaleString())}"` : ''}>${escHtml(ch.name)}</div>
   </div>`;
 }
 
@@ -349,6 +529,7 @@ function onSearch(q) {
       <div class="section-heading"><h3>Resultados: "${escHtml(q)}"</h3><span>${filtered.length} canales</span></div>
       <div class="channel-grid">${filtered.map(ch => cardHtml(ch)).join('')}</div>
     </section>`;
+  updatePeerDisplay();
 }
 
 async function searchVod(q) {
@@ -404,9 +585,7 @@ async function loadCustomChannel() {
     const ch = await res.json();
     if (!res.ok || ch.error) throw new Error(ch.error || `HTTP ${res.status}`);
 
-    const existing = customChannels.find(c => c.contentId === ch.contentId);
-    if (!existing) customChannels.unshift(ch);
-    syncCustomGroup();
+    await refreshSharedState();
     input.value = '';
     currentView = { type: 'group', group: 'Custom', subgroup: null };
     renderGroups();
@@ -454,9 +633,71 @@ function loadFavoriteKeys() {
   }
 }
 
-function saveFavoriteKeys() {
-  localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favoriteKeys]));
+async function sharedRequest(url, options) {
+  const response = await fetch(url, { cache: 'no-store', ...options });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
 }
+
+function applySharedState(data) {
+  if (data.revision <= sharedRevision) return;
+  sharedRevision = data.revision;
+  favoriteKeys = new Set(data.favorites);
+  customChannels = data.customChannels;
+  externalLinks = data.links || [];
+  syncCustomGroup();
+  renderGroups();
+  if (appMode === 'live') {
+    const openForms = document.querySelectorAll('.link-form:not([hidden])');
+    const focused = document.activeElement;
+    renderCurrentView();
+    for (const form of openForms) {
+      document.getElementById(form.id)?.replaceWith(form);
+      if (form.contains(focused)) focused.focus();
+    }
+    if (!document.getElementById('search').value.trim()) {
+      document.getElementById('channel-count').textContent = `${allChannels.length} canales`;
+    }
+  }
+}
+
+async function refreshSharedState() {
+  applySharedState(await sharedRequest('/api/shared-state'));
+}
+
+async function initializeSharedState() {
+  try {
+    const legacyKeys = [...loadFavoriteKeys()];
+    if (legacyKeys.length) {
+      const data = await sharedRequest('/api/favorites/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ favorites: legacyKeys })
+      });
+      applySharedState(data);
+      localStorage.removeItem(FAVORITES_KEY);
+    } else {
+      await refreshSharedState();
+    }
+  } catch (error) {
+    console.error('Shared state unavailable:', error);
+    document.getElementById('channel-count').textContent = 'No se pudo sincronizar: ' + error.message;
+  }
+  await loadChannels();
+  // Each request reads the small shared state, without fetching the upstream M3U.
+  setInterval(async () => {
+    if (sharedRefreshPending) return;
+    sharedRefreshPending = true;
+    try { await refreshSharedState(); }
+    catch (error) { console.error('Shared state unavailable:', error); }
+    finally { sharedRefreshPending = false; }
+  }, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshSharedState().catch(console.error);
+});
 
 function channelFavoriteKey(ch) {
   if (ch.streamId) return `stream:${ch.streamId}`;
@@ -484,16 +725,23 @@ function getFavoriteChannels() {
   return allChannels.filter(ch => isFavorite(ch));
 }
 
-function toggleFavorite(event, chJson) {
+async function toggleFavorite(event, chJson) {
   event.stopPropagation();
-  const ch = chJson;
-  const key = channelFavoriteKey(ch);
+  const key = channelFavoriteKey(chJson);
   if (!key) return;
-  if (favoriteKeys.has(key)) favoriteKeys.delete(key);
-  else favoriteKeys.add(key);
-  saveFavoriteKeys();
-  renderGroups();
-  renderCurrentView();
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    applySharedState(await sharedRequest('/api/favorites', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, favorite: !favoriteKeys.has(key) })
+    }));
+  } catch (error) {
+    document.getElementById('channel-count').textContent = 'No se pudo guardar: ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function playChannel(chJson, options = {}) {
@@ -527,7 +775,14 @@ function playChannel(chJson, options = {}) {
   showPlayerControls();
 
   if (Hls.isSupported()) {
-    const hlsInstance = new Hls({ lowLatencyMode: true });
+    const hlsInstance = new Hls({
+      lowLatencyMode: true,
+      manifestLoadPolicy: { default: {
+        maxTimeToFirstByteMs: 50000, maxLoadTimeMs: 60000,
+        timeoutRetry: { maxNumRetry: 1, retryDelayMs: 1000, maxRetryDelayMs: 1000 },
+        errorRetry: { maxNumRetry: 1, retryDelayMs: 1000, maxRetryDelayMs: 1000 }
+      } }
+    });
     hls = hlsInstance;
     hlsInstance.on(Hls.Events.MANIFEST_LOADING, () => updateStreamLoader(20));
     hlsInstance.on(Hls.Events.MANIFEST_LOADED, () => updateStreamLoader(45));
@@ -544,8 +799,7 @@ function playChannel(chJson, options = {}) {
       document.getElementById('player-status').textContent = '● En directo';
     });
     hlsInstance.on(Hls.Events.ERROR, (_, d) => {
-      if (hls !== hlsInstance || !activeChannel || activeChannel.streamId !== ch.streamId) return;
-      if (d.fatal) scheduleActiveChannelReload(d.details || d.type || 'error HLS');
+      handleHlsPlaybackError(hlsInstance, ch, d);
     });
   } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
     updateStreamLoader(20);
@@ -553,6 +807,25 @@ function playChannel(chJson, options = {}) {
     goLive();
     ensureVideoPlaying();
   }
+}
+
+function handleHlsPlaybackError(instance, channel, data) {
+  if (hls !== instance || !activeChannel || activeChannel.streamId !== channel.streamId || !data.fatal) return;
+  console.warn('Error HLS', data.type, data.details);
+  // HLS owns MediaSource errors; allow its decoder recovery before reloading.
+  if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredHls.has(instance)) {
+    recoveredHls.add(instance);
+    instance.recoverMediaError();
+    return;
+  }
+  scheduleActiveChannelReload(data.details || data.type || 'error HLS');
+}
+
+function handleVideoError() {
+  // HLS emits its own error with fatal/recoverable information. Reacting here
+  // as well used to schedule a reload even when HLS could recover the error.
+  if (hls || !activeChannel) return;
+  scheduleActiveChannelReload(videoEl.error?.message || 'error del reproductor');
 }
 
 function closePlayer() {
@@ -759,10 +1032,7 @@ videoEl.addEventListener('playing', () => {
 });
 videoEl.addEventListener('pause', ensureVideoPlaying);
 videoEl.addEventListener('ended', reloadActiveChannel);
-videoEl.addEventListener('error', () => {
-  if (!activeChannel) return;
-  scheduleActiveChannelReload(videoEl.error?.message || 'error del reproductor');
-});
+videoEl.addEventListener('error', handleVideoError);
 videoEl.addEventListener('waiting', () => {
   if (!streamLoaderEl.hidden) updateStreamLoader(streamLoadProgress);
 });
@@ -799,5 +1069,118 @@ function shortText(value, max) {
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function jsArg(value) { return escHtml(JSON.stringify(value)); }
 
-loadChannels();
+initializeSharedState();
 if (window.location.hash === '#vod') setAppMode('vod');
+
+async function addExternalLink(event) {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    const data = await sharedRequest('/api/links', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: form.elements.name.value, url: form.elements.url.value })
+    });
+    form.hidden = true;
+    applySharedState(data);
+  } catch (error) {
+    form.querySelector('.link-error').textContent = error.message;
+  } finally { button.disabled = false; }
+}
+
+function linkMatchesHtml() {
+  const categories = new Map();
+  for (const match of linkMatches) {
+    const category = match.categoria || 'Sin categoría';
+    if (!categories.has(category)) categories.set(category, []);
+    categories.get(category).push(match);
+  }
+  const sections = [...categories].map(([category, matches]) => `
+    <section class="link-match-category">
+      <div class="section-heading"><h4>${escHtml(category)}</h4></div>
+      <div class="channel-grid">${matches.map(linkMatchHtml).join('')}</div>
+    </section>`).join('');
+  return `<div class="link-match-status" role="status">${escHtml(linkMatchesStatus)}</div>${sections}`;
+}
+
+function linkMatchHtml(match) {
+  const options = Object.entries(match.opciones || {}).flatMap(([name, href]) => {
+    try {
+      const url = new URL(href);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+        return [`<a class="live-chip" href="${escHtml(url.href)}" target="_blank" rel="noopener noreferrer">${escHtml(name)}</a>`];
+      }
+    } catch {}
+    return [];
+  });
+  return `<article class="channel-card link-match">
+    <h5>${escHtml(match.partido)}</h5>
+    <div class="live-chip-row">${options.join('') || '<span class="link-error">sin opciones</span>'}</div>
+  </article>`;
+}
+
+function updateLinkMatches() {
+  const section = document.getElementById('link-matches');
+  if (section) section.innerHTML = linkMatchesHtml();
+}
+
+async function refreshLinkMatches() {
+  const request = {};
+  linkMatchesRequest = request;
+  linkMatches = [];
+  linkMatchesStatus = 'Cargando partidos…';
+  updateLinkMatches();
+  try {
+    const matches = await sharedRequest('/api/links/matches', { method: 'POST' });
+    if (linkMatchesRequest !== request) return;
+    linkMatches = matches;
+    linkMatchesStatus = matches.length ? '' : 'No se encontraron partidos.';
+  } catch (error) {
+    if (linkMatchesRequest !== request) return;
+    linkMatchesStatus = error.message;
+  }
+  updateLinkMatches();
+}
+
+async function openLinkSettings() {
+  const form = document.getElementById('link-settings');
+  if (!form.hidden) {
+    form.elements.url.focus();
+    return;
+  }
+  const button = form.querySelector('[type="submit"]');
+  const status = form.querySelector('.link-error');
+  form.hidden = false;
+  form.elements.url.value = '';
+  status.textContent = '';
+  button.disabled = true;
+  try {
+    const { url } = await sharedRequest('/api/links/settings');
+    if (!form.elements.url.value) form.elements.url.value = url;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    if (!form.hidden) form.elements.url.focus();
+  }
+}
+
+async function saveLinkSettings(event) {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    await sharedRequest('/api/links/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: form.elements.url.value })
+    });
+    form.hidden = true;
+    if (currentView.type === 'links') void refreshLinkMatches();
+  } catch (error) {
+    form.querySelector('.link-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}

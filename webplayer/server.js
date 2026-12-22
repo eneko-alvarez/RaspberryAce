@@ -1,13 +1,17 @@
 const express = require('express');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const { createSharedState } = require('./shared-state');
+const { createPeerChecks } = require('./peer-checks');
+const { probeVideo } = require('./video-probe');
 
 const app = express();
 const PROXY_HOST = process.env.PROXY_HOST || 'httproxy';
 const PROXY_PORT = process.env.PROXY_PORT || '8888';
 const HLS_DIR = '/tmp/hls';
+const HLS_START_TIMEOUT_MS = 45000;
 const WEBPLAYER_PORT = Number(process.env.PORT || 8890);
 const TMDB_API_BASE_URL = process.env.TMDB_API_BASE_URL || 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE_URL = process.env.TMDB_IMAGE_BASE_URL || 'https://image.tmdb.org/t/p';
@@ -17,6 +21,9 @@ const TMDB_REGION = process.env.TMDB_REGION || 'ES';
 const TMDB_CACHE_TTL_MS = Number(process.env.TMDB_CACHE_TTL_MS || 1000 * 60 * 30);
 const VOD_PROVIDER_BASE_URL = process.env.VOD_PROVIDER_BASE_URL || 'https://api.eneko.com';
 const VOD_PROVIDER_TOKEN = process.env.VOD_PROVIDER_TOKEN || '';
+const DEFAULT_MATCH_SOURCE = 'https://tiroalpalooffi.org/';
+const sharedState = createSharedState(path.join(process.env.DATA_DIR || '/data', 'shared-state.json'));
+let activeMatchScrape;
 
 const SUBGROUP_RULES = [
   { group: 'Deportes', label: 'DAZN', patterns: ['dazn'] },
@@ -156,18 +163,21 @@ setInterval(() => {
 // Fetch raw M3U from httproxy
 function fetchM3U() {
   return new Promise((resolve, reject) => {
-    http.get(`http://${PROXY_HOST}:${PROXY_PORT}/aio`, (res) => {
+    const req = http.get(`http://${PROXY_HOST}:${PROXY_PORT}/aio`, (res) => {
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`Playlist HTTP ${res.statusCode}`)); return; }
+      res.on('error', reject);
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => resolve(data));
     }).on('error', reject);
+    const deadline = setTimeout(() => req.destroy(new Error('Playlist timeout')), 30000);
+    req.on('close', () => clearTimeout(deadline));
   });
 }
 
 // Parse M3U and return structured JSON
 // Handles #EXTGRP lines between #EXTINF and URL
-app.get('/api/channels', async (req, res) => {
-  try {
+async function channelCatalog() {
     const m3u = await fetchM3U();
     const lines = m3u.split('\n').map(l => l.trim()).filter(Boolean);
     const channels = [];
@@ -215,6 +225,8 @@ app.get('/api/channels', async (req, res) => {
       });
     }
 
+    channels.unshift(...sharedSnapshot().customChannels);
+
     const grouped = {};
     const subgrouped = {};
     for (const ch of channels) {
@@ -227,33 +239,164 @@ app.get('/api/channels', async (req, res) => {
       }
     }
 
-    res.json({ channels, grouped, subgrouped: orderSubgrouped(subgrouped), total: channels.length });
+    return { channels, grouped, subgrouped: orderSubgrouped(subgrouped), total: channels.length };
+}
+
+app.get('/api/channels', async (req, res) => {
+  try {
+    res.json(await channelCatalog());
   } catch (e) {
     console.error(e);
     res.status(502).json({ error: e.message });
   }
 });
 
-app.post('/api/custom-channel', (req, res) => {
-  const rawInput = String(req.body?.id || '').trim();
-  const contentId = normalizeAceContentId(rawInput);
-
-  if (!contentId) {
-    return res.status(400).json({ error: 'Introduce un content id AceStream válido' });
+const peerChecks = createPeerChecks((id, options) => probeVideo(PROXY_HOST, PROXY_PORT, id, options));
+app.get('/api/peer-checks', (req, res) => {
+  res.set('Cache-Control', 'no-store').json(peerChecks.snapshot());
+});
+app.post('/api/peer-checks', async (req, res) => {
+  try {
+    const { group, subgroup, range = 'all', stopOnGreen = false } = req.body || {};
+    if (typeof group !== 'string' || typeof subgroup !== 'string') {
+      return res.status(400).json({ error: 'Selecciona un subgrupo' });
+    }
+    const catalog = await channelCatalog();
+    const channels = catalog.channels.filter(ch => ch.group === group && ch.subgroups.includes(subgroup));
+    if (!channels.length) return res.status(404).json({ error: 'Subgrupo no encontrado' });
+    res.status(202).json(peerChecks.start(group, subgroup, channels, { range: String(range), stopOnGreen: stopOnGreen === true }));
+  } catch (error) {
+    res.status(error.status || 502).json({ error: error.message });
   }
+});
+app.post('/api/peer-checks/cancel', (req, res) => res.json(peerChecks.cancel()));
 
+function customChannel(record) {
+  const { contentId } = record;
   const channelUrl = `http://${PROXY_HOST}:${PROXY_PORT}/content_id/${contentId}/stream.ts`;
-  res.json({
+  return {
+    ...record,
     name: `Custom ${contentId.slice(0, 8)}`,
     group: 'Custom',
     rawGroup: 'Manual',
     subgroups: ['Manual'],
     logo: null,
     tvgId: null,
-    contentId,
     streamId: Buffer.from(channelUrl).toString('base64')
-  });
+  };
+}
+
+function sharedSnapshot() {
+  const state = sharedState.snapshot();
+  return { ...state, customChannels: state.customChannels.map(customChannel) };
+}
+
+app.get('/api/shared-state', (req, res) => {
+  res.set('Cache-Control', 'no-store').json(sharedSnapshot());
 });
+
+function validFavoriteKey(key) {
+  return typeof key === 'string' && key.length <= 4096 && /^(stream|content|tvg|name):.+$/.test(key);
+}
+
+app.put('/api/favorites', (req, res) => {
+  const { key, favorite } = req.body || {};
+  if (!validFavoriteKey(key) || typeof favorite !== 'boolean') {
+    return res.status(400).json({ error: 'Favorito inválido' });
+  }
+  sharedState.setFavorite(key, favorite);
+  res.json(sharedSnapshot());
+});
+
+// Merge each browser's old favorites once, without replacing other devices' choices.
+app.post('/api/favorites/import', (req, res) => {
+  const keys = req.body?.favorites;
+  if (!Array.isArray(keys) || keys.length > 10000 || !keys.every(validFavoriteKey)) {
+    return res.status(400).json({ error: 'Favoritos inválidos' });
+  }
+  sharedState.importFavorites(keys);
+  res.json(sharedSnapshot());
+});
+
+app.post('/api/links', (req, res) => {
+  try {
+    sharedState.addLink(req.body?.name, req.body?.url);
+  } catch (error) {
+    if (error.code) throw error;
+    return res.status(400).json({ error: error.message });
+  }
+  res.status(201).json(sharedSnapshot());
+});
+
+function matchSource() {
+  return sharedState.getMatchSource() || DEFAULT_MATCH_SOURCE;
+}
+
+app.get('/api/links/settings', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ url: matchSource() });
+});
+
+app.put('/api/links/settings', (req, res) => {
+  const rawUrl = req.body?.url;
+  let url;
+  if (typeof rawUrl === 'string' && rawUrl.length <= 4096) {
+    try { url = new URL(rawUrl); } catch {}
+  }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    return res.status(400).json({ error: 'Introduce una URL HTTP o HTTPS válida y sin credenciales' });
+  }
+  sharedState.setMatchSource(url.href);
+  res.json({ url: matchSource() });
+});
+
+app.post('/api/links/matches', async (req, res) => {
+  const url = matchSource();
+  if (activeMatchScrape && activeMatchScrape.url !== url) {
+    // Wait for the previous source to finish before starting another process.
+    await activeMatchScrape.result.catch(() => {});
+    if (url !== matchSource()) {
+      return res.status(409).json({ error: 'La URL ha cambiado. Vuelve a abrir Links.' });
+    }
+  }
+  if (!activeMatchScrape) {
+    const result = new Promise((resolve, reject) => {
+      const script = fs.existsSync(path.join(__dirname, 'tiroalpalo_scraper.py'))
+        ? path.join(__dirname, 'tiroalpalo_scraper.py')
+        : path.join(__dirname, '..', 'tiroalpalo_scraper.py');
+      execFile('python3', [script, '--', url], { timeout: 90000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        if (error) return reject(error);
+        try {
+          const matches = JSON.parse(stdout);
+          if (!Array.isArray(matches)) throw new Error('Invalid matches');
+          resolve(matches);
+        } catch (parseError) {
+          reject(parseError);
+        }
+      });
+    }).finally(() => { activeMatchScrape = undefined; });
+    activeMatchScrape = { url, result };
+  }
+  try {
+    res.json(await activeMatchScrape.result);
+  } catch {
+    res.status(502).json({ error: 'No se pudieron cargar los partidos. Revisa la URL en Ajustes o inténtalo de nuevo.' });
+  }
+});
+
+app.post('/api/custom-channel', (req, res) => {
+  const contentId = normalizeAceContentId(String(req.body?.id || '').trim());
+  if (!contentId) {
+    return res.status(400).json({ error: 'Introduce un content id AceStream válido' });
+  }
+  const state = sharedState.addCustom(contentId);
+  res.json(customChannel(state.customChannels.find(channel => channel.contentId === contentId)));
+});
+
+// Expire persisted records even when no browser is connected.
+setInterval(() => {
+  try { sharedState.snapshot(); }
+  catch (error) { console.error('Shared state cleanup failed:', error); }
+}, 1000).unref();
 
 app.get('/api/vod/home', async (req, res) => {
   try {
@@ -384,7 +527,7 @@ app.get('/stream/:channelId/index.m3u8', (req, res) => {
 
   if (activeStreams[channelId]) {
     activeStreams[channelId].lastAccess = Date.now();
-    waitForFile(playlistPath, 15000)
+    waitForFile(playlistPath, HLS_START_TIMEOUT_MS)
       .then(() => sendLiveFile(res, playlistPath))
       .catch(() => res.status(504).send('Stream timeout'));
     return;
@@ -424,7 +567,7 @@ app.get('/stream/:channelId/index.m3u8', (req, res) => {
     }
   });
 
-  waitForFile(playlistPath, 15000)
+  waitForFile(playlistPath, HLS_START_TIMEOUT_MS)
     .then(() => sendLiveFile(res, playlistPath))
     .catch(() => res.status(504).send('Stream timeout'));
 });

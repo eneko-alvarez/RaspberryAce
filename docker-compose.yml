@@ -48,9 +48,13 @@ services:
       # AIO Plugin Filter - Which plugins to include in the AIO unified playlist
       # Options: 'all' (default, includes all enabled plugins), 'newera,elcano', etc.
       - AIO_PLUGINS=all
-      # NewEra migró a esta IPNS; la anterior fue retirada.
-      - NEWERA_PLAYLIST_URL=https://ipfs.io/ipns/k2k4r8lm8tkmuxbc8lkmq1in3v0oya1p6pe9o5bu0hu30br5ko08k2gb/
+      # Same publisher IPNS keys; ipfs.io retired its server-side HTTP gateway.
+      - NEWERA_PLAYLIST_URL=https://k2k4r8lm8tkmuxbc8lkmq1in3v0oya1p6pe9o5bu0hu30br5ko08k2gb.ipns.ipfs.hypha.coop/
+      - ELCANO_PLAYLIST_URL=https://k51qzi5uqu5di462t7j4vu4akwfhvtjhy88qbupktvoacqfqe9uforjvhyi4wr.ipns.ipfs.hypha.coop/hashes_acestream.m3u,https://k51qzi5uqu5dh5qej4b9wlcr5i6vhc7rcfkekhrxqek5c9lk6gdaiik820fecs.ipns.ipfs.hypha.coop/hashes_acestream.m3u
+      - SOURCE_CACHE_DIR=/app/source-cache
       # - ELCANO_PLAYLIST_URL=https://your-custom-url/playlist.m3u
+    volumes:
+      - source-cache:/app/source-cache
     depends_on:
       aceserve:
         condition: service_healthy   # Wait for aceserve to be healthy before starting
@@ -67,8 +71,8 @@ services:
 
   webplayer:
     build:
-      context: ./webplayer
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: webplayer/Dockerfile
     container_name: webplayer
     ports:
       - "8890:8890"
@@ -83,6 +87,9 @@ services:
       - VOD_PROVIDER_BASE_URL=${VOD_PROVIDER_BASE_URL:-https://api.eneko.com}
       - VOD_PROVIDER_TOKEN=${VOD_PROVIDER_TOKEN:-}
 
+    volumes:
+      - webplayer-data:/data
+
     depends_on:
       httproxy:
         condition: service_healthy
@@ -90,49 +97,11 @@ services:
     networks:
       - aceproxy-net
 
-  # ─── M3U Peer Checker ──────────────────────────────────────────────────────────
-  # Fetches /aio periodically, discards channels with no active peers,
-  # and serves the clean playlist at http://<host>:8889/aio_filtered
-  peer-checker:
-    build:
-      context: ./peer-checker
-      dockerfile: Dockerfile
-    container_name: peer-checker
-    ports:
-      - "8889:8889"    # Filtered playlist + dashboard
-    environment:
-      # Internal docker hostname of the httproxy service
-      - PROXY_HOST=httproxy
-      - PROXY_PORT=8888
- 
-      # How often (seconds) to re-scan all channels automatically
-      # 300 = 5 min  |  600 = 10 min  |  3600 = 1 hour
-      - CHECK_INTERVAL=300
- 
-      # Minimum number of total_peers to consider a channel "live"
-      - MIN_PEERS=1
- 
-      # How many peer-checks to run in parallel (higher = faster but more load)
-      - CONCURRENCY=20
- 
-      # Seconds to wait for a single /statplugin response before giving up
-      - PEER_TIMEOUT=12
- 
-      # Path on httproxy that returns the full AIO playlist
-      - SOURCE_PATH=/aio
-    depends_on:
-      httproxy:
-        condition: service_healthy
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8889/status', timeout=5).read()"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
-    networks:
-      - aceproxy-net
 
 networks:
   aceproxy-net:
     driver: bridge
+
+volumes:
+  source-cache:
+  webplayer-data:
