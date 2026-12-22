@@ -12,7 +12,7 @@ los cambios de la página llegan sin reinstalar.
 | Números, CH+ CH− | Ir a un canal, zapear | CH: página |
 | Atrás | Dos veces, salir | Cerrar la lista |
 
-Al encender pone el último canal, que se guarda solo en esa tele. Al salir o cambiar de app se libera la emisión.
+Se abre en la lista de canales y no reproduce nada hasta elegir uno. Al salir o cambiar de app se libera la emisión.
 VOD, Links y las secciones ocultas solo están en la web.
 
 ## Generar las apps

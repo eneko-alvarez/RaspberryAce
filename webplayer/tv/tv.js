@@ -16,7 +16,6 @@ let mode = 'watch'; // watch, guide or bar
 let category = prefs.read('tv-category', null);
 let zapIds = []; // the list the current channel was chosen from
 let wanted = null; // channel announced on screen but not requested yet
-let lastId = prefs.read('tv-last', null); // the TV turns on, and comes back, with this channel
 let column = 'channels';
 let channelIndex = 0;
 let actionIndex = 0;
@@ -86,9 +85,20 @@ function zapTo(channel, list) {
   clearTimeout(zapTo.timer);
   wanted = null;
   if (player.channel === channel && !player.failed) { showOsd(channel.number, channel.name); return; }
-  lastId = channel.id;
-  prefs.write('tv-last', lastId);
   playChannel(channel);
+  explainKeys();
+}
+
+// With the first channel, the first few times the app is used.
+let hinting = false; // the keys are being explained
+let hinted = false;
+function explainKeys() {
+  const hints = prefs.read('tv-hints-ok', 0);
+  if (hinted || hints >= 3) return;
+  hinted = true;
+  hinting = true;
+  prefs.write('tv-hints-ok', hints + 1);
+  toast('OK  opciones        ←  lista de canales        ↑ ↓  cambiar de canal', true);
 }
 
 // Going past several channels only requests the last one.
@@ -187,6 +197,7 @@ function renderGuide() {
       <span class="number">${escHtml(channel.number || channel.country || '')}</span><span class="logo"${logo}></span>
       <span class="name">${escHtml(channel.name)}</span>${state ? `<span class="state">${state}</span>` : signal === 'ok' ? '<span class="dot"></span>' : ''}</div>`;
   });
+  $('choose').hidden = Boolean(player.channel);
   $('guide-empty').textContent = list.length ? '' : 'Aún no tienes favoritos. Añádelos con OK mientras ves un canal.';
 }
 
@@ -335,7 +346,6 @@ function leave() {
 
 /* ── The player tells us about changes ── */
 
-let hinting = false; // the keys are being explained
 let wasFailed = false;
 function onPlayerChange() {
   if (mode === 'bar') renderBar();
@@ -429,16 +439,16 @@ document.addEventListener('wheel', event => {
 
 /* ── Start ── */
 
-// Hiding the app frees the stream; coming back tunes the same channel again.
+// Hiding the app frees the stream; coming back opens the list, as when it starts.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(zapTo.timer);
     closePlayer();
+    $('tuning').hidden = true;
     setMode('watch');
   } else {
     refreshStatus();
-    const channel = channelById(lastId);
-    if (isVisible(channel)) playChannel(channel);
+    if (channels.length) openGuide();
   }
 });
 
@@ -455,19 +465,9 @@ async function start() {
     }
   }
   setInterval(refreshStatus, 5000);
-  const last = channelById(lastId);
-  if (!isVisible(last)) {
-    $('tuning').hidden = true;
-    openGuide();
-    return;
-  }
-  // Like any TV: it turns on with the last channel.
-  zapTo(last, channelsOf(currentCategory()));
-  const hints = prefs.read('tv-hints-ok', 0);
-  if (hints < 3) {
-    prefs.write('tv-hints-ok', hints + 1);
-    hinting = true;
-    toast('OK  opciones        ←  lista de canales        ↑ ↓  cambiar de canal', true);
-  }
+  // Nothing plays until somebody chooses: the app also opens by itself after renewing
+  // LG's developer mode (tv-apps/lg-session.sh).
+  $('tuning').hidden = true;
+  openGuide();
 }
 start();

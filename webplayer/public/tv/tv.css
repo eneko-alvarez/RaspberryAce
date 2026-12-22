@@ -79,3 +79,4 @@ body { overflow: hidden; background: #000; color: var(--text); font: 600 1.5rem/
 .row.focus, .row.focus .name, .row.focus .number, .row.focus .state { background: var(--amber); color: var(--ink); }
 #guide-empty { position: absolute; left: 21rem; top: 40%; width: 31rem; color: var(--text2); text-align: center; }
 #guide-empty:empty { display: none; }
+#choose { position: absolute; left: 55rem; top: 50%; width: 41rem; margin-top: -1.6rem; color: var(--text2); font-size: 2.4rem; text-align: center; }
