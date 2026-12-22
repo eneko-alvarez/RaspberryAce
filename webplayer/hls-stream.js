@@ -24,7 +24,7 @@ function probeSegment(file) {
 }
 
 // Repackages one source as HLS. Calls onReady once a real video segment exists,
-// or onFail('dead' | 'busy') once if that never happens. onEnd fires when a
+// or onFail('dead' | 'busy' | 'unresolved') once if that never happens. onEnd fires when a
 // stream that was already playing dies on its own. `source.audio` picks the track.
 function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) {
   // Every start gets its own folder and URLs, so neither a browser cache nor a
@@ -35,7 +35,7 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
   const playlist = path.join(dir, 'index.m3u8');
   const startedAt = Date.now();
   let state = 'starting';
-  let busy = false;
+  let failure = 'dead';
   let probing = false;
   let log = '';
 
@@ -57,7 +57,9 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
     if (state !== 'starting' || log.length > 65536) return;
     log += data;
     // The proxy answers 503/403 when it has no free slot: not the link's fault.
-    if (/HTTP error (?:503|403)/.test(log)) busy = true;
+    if (/HTTP error (?:503|403)/.test(log)) failure = 'busy';
+    // 502: the engine had not found the link's metadata yet. It usually has it next time.
+    else if (/HTTP error 502/.test(log)) failure = 'unresolved';
   });
 
   const poll = setInterval(async () => {
@@ -98,7 +100,7 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
   }
 
   child.on('error', () => finish('dead'));
-  child.on('exit', () => finish(busy ? 'busy' : 'dead'));
+  child.on('exit', () => finish(failure));
 
   return {
     token,

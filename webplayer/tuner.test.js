@@ -28,9 +28,10 @@ function setup(t, behaviour, options = {}) {
       log.peak = Math.max(log.peak, log.open.size);
       log.handlers[source.id] = handlers;
       let plan = behaviour[source.id];
-      if (plan?.[0] === 'busy') { behaviour[source.id] = plan[1]; plan = 'busy'; }
+      const [once, then] = Array.isArray(plan) ? plan : [];
+      if (['busy', 'unresolved'].includes(once)) { behaviour[source.id] = then; plan = once; }
       const timer = plan === 'silent' ? null : setTimeout(() => {
-        if (plan === 'dead' || plan === 'busy') { log.open.delete(name); handlers.onFail(plan); }
+        if (['dead', 'busy', 'unresolved'].includes(plan)) { log.open.delete(name); handlers.onFail(plan); }
         else handlers.onReady({ height: plan[1] || 1080, codec: plan[2] || 'h264', startMs: plan[0] });
       }, Array.isArray(plan) ? plan[0] : 5);
       return { token: name, dir: `/hls/${name}`, startedAt: Date.now(), stop() { clearTimeout(timer); log.open.delete(name); } };
@@ -107,6 +108,15 @@ test('a full proxy is retried and not blamed on the link', async t => {
   const result = await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
   assert.equal(result.status, 'ready');
   assert.equal(health.state('a'), 'ok');
+});
+
+test('a link whose metadata was not ready gets a second chance, only one', async t => {
+  const { tuner, health, log } = setup(t, { a: ['unresolved', [10]], b: ['unresolved', 'unresolved'] });
+  const result = await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
+  assert.equal(result.status, 'ready');
+  assert.equal(health.state('a'), 'ok');
+  assert.equal((await finished(tuner, tuner.tune({ channel: channel('dos', 'b'), clientId: 'tv' }).id)).status, 'failed');
+  assert.deepEqual(log.started, ['a', 'a', 'b', 'b']);
 });
 
 test('switching keeps the current picture until another link is ready', async t => {

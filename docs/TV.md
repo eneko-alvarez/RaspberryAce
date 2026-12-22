@@ -58,6 +58,9 @@ vídeo. AcePL publica infohash. New Loop los mezcla sin avisar: si el ID está e
 AcePL se trata como infohash, y si no, se prueban las dos formas. Lo mismo con
 los IDs pegados en el buscador.
 
+El motor suele responder 502 la primera vez que se le pide un infohash, mientras
+busca sus datos. Por eso ese error se reintenta una vez antes de contar como fallo.
+
 ## Audio
 
 Las pistas se leen al abrir la fuente. El botón de idioma solo aparece si hay más

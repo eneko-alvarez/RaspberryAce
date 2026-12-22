@@ -106,6 +106,12 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
             notBefore = Date.now() + time.busyRetry;
             return;
           }
+          if (reason === 'unresolved' && !tries) {
+            retries.set(source.id, 1);
+            states.set(source.id, 'waiting');
+            pending[0].unshift(source);
+            return pump();
+          }
           if (reason !== 'busy') blame(source);
           states.set(source.id, 'failed');
           pump();
