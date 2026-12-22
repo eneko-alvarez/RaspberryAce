@@ -2,78 +2,133 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0a0f">
   <title>AceStream TV</title>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preload" href="/fonts/sofia-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="/css/tv.css">
 </head>
 <body>
+  <!-- Lucide icons (ISC) -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-tv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5" /><rect width="20" height="15" x="2" y="7" rx="2" /></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /><path d="m9 15 6-6" /></symbol>
+    <symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" /><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" /><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="m6.18 5.276 3.1 3.899" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /><path d="M16 9a5 5 0 0 1 0 6" /><path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol>
+    <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" /><path d="m16.5 14.5 5-5" /><path d="m16.5 9.5 5 5" /></symbol>
+    <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+    <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" /></symbol>
+    <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+    <symbol id="i-list-video" viewBox="0 0 24 24"><path d="M21 5H3" /><path d="M10 12H3" /><path d="M10 19H3" /><path d="M15 12.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997a1 1 0 0 1-1.517-.86z" /></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" /><path d="M4 6h.01" /><path d="M2.29 9.62a10 10 0 1 0 19.02-1.27" /><path d="M16.24 7.76a6 6 0 1 0-8.01 8.91" /><path d="M12 18h.01" /><path d="M17.99 11.66a6 6 0 0 1-2.22 5.01" /><circle cx="12" cy="12" r="2" /><path d="m13.41 10.59 5.66-5.66" /></symbol>
+  </svg>
 
-<header>
-  <button id="menu-btn" onclick="toggleSidebar()">☰</button>
-  <h1>📡 AceStream TV</h1>
-  <nav id="mode-tabs" aria-label="Secciones">
-    <button id="live-tab" class="mode-tab active" type="button" onclick="setAppMode('live')">Directos</button>
-    <button id="vod-tab" class="mode-tab" type="button" onclick="setAppMode('vod')">VOD</button>
-  </nav>
-  <div id="search-wrap">
-    <input id="search" type="search" placeholder="Buscar canal o pegar AceStream ID…" oninput="onSearch(this.value)" onkeydown="onSearchKeydown(event)">
-    <button id="custom-btn" onclick="loadCustomChannel()">Cargar</button>
-  </div>
-  <span id="channel-count"></span>
-</header>
+  <a class="skip-link" href="#guide-list">Ir a los canales</a>
 
-<div id="app">
-  <div id="sidebar">
-    <ul id="group-list"></ul>
-  </div>
-  <div id="main">
-    <div id="loading-state"><div class="spinner"></div>Cargando canales…</div>
-    <div id="error-state" style="display:none">❌ Error cargando canales.<br><small id="error-msg"></small></div>
-    <div id="content" style="display:none"></div>
-    <div id="vod-content">
-      <div id="vod-loading"><div class="spinner"></div>Cargando VOD…</div>
-      <div id="vod-error" style="display:none">No se pudo cargar VOD.<br><small id="vod-error-msg"></small></div>
-      <div id="vod-home" style="display:none"></div>
+  <header>
+    <h1><svg class="icon" aria-hidden="true"><use href="#i-tv"/></svg><span translate="no">AceStream TV</span></h1>
+    <nav id="mode-tabs" aria-label="Secciones">
+      <button id="live-tab" class="mode-tab" type="button" data-mode="live"><svg class="icon" aria-hidden="true"><use href="#i-tv"/></svg>TV</button>
+      <button id="links-tab" class="mode-tab" type="button" data-mode="links"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Links</button>
+      <button id="vod-tab" class="mode-tab" type="button" data-mode="vod"><svg class="icon" aria-hidden="true"><use href="#i-clapperboard"/></svg>VOD</button>
+    </nav>
+    <div id="search-wrap">
+      <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="search" type="search" name="q" autocomplete="off" spellcheck="false" aria-label="Buscar" placeholder="Buscar canal…">
     </div>
-  </div>
-</div>
+    <span id="channel-count" role="status"></span>
+  </header>
 
-<!-- Player overlay -->
-<div id="player-overlay">
-  <div id="player-wrap">
-    <div id="player-header">
-      <img id="player-logo" src="" alt="" onerror="this.style.display='none'">
-      <div id="player-title"></div>
-      <div id="player-status"></div>
-      <button id="close-btn" onclick="closePlayer()">✕</button>
-    </div>
-    <div id="player-shell">
-      <video id="video" autoplay playsinline></video>
-      <div id="stream-loader" hidden>
-        <div class="stream-loader-inner">
-          <div class="stream-spinner"></div>
-          <div id="loader-percent">0%</div>
+  <main id="tv">
+    <section id="stage" aria-label="Reproductor" hidden>
+      <div id="screen">
+        <video id="video" playsinline></video>
+
+        <div id="osd" class="osd" aria-hidden="true"><span id="osd-number"></span><span id="osd-name"></span></div>
+
+        <div id="tuning" hidden>
+          <div class="tuning-number" id="tuning-number" aria-hidden="true"></div>
+          <div class="tuning-name" id="tuning-name"></div>
+          <div class="pips" id="pips" aria-hidden="true"></div>
+          <p id="tuning-text" role="status"></p>
+        </div>
+
+        <div id="no-signal" role="alert" hidden>
+          <h2 id="no-signal-title"></h2>
+          <p id="no-signal-text"></p>
+          <div class="no-signal-actions">
+            <button id="retry-btn" class="btn primary" type="button">Reintentar</button>
+            <button id="skip-btn" class="btn" type="button">Siguiente canal</button>
+          </div>
+        </div>
+
+        <div id="toast" role="status"></div>
+
+        <div id="controls">
+          <button class="ctl" type="button" data-action="previous" aria-label="Canal anterior" title="Canal anterior (↑)"><svg class="icon" aria-hidden="true"><use href="#i-chevron-up"/></svg></button>
+          <button class="ctl" type="button" data-action="next" aria-label="Canal siguiente" title="Canal siguiente (↓)"><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+          <button id="live-btn" class="ctl live" type="button" data-action="live"><span class="live-dot" aria-hidden="true"></span><span id="live-label">En directo</span></button>
+          <button class="ctl" type="button" data-action="back" aria-label="Retroceder 10 segundos" title="Retroceder 10 segundos (←)"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span class="ctl-text">10 s</span></button>
+          <span class="grow"></span>
+          <button class="ctl only-fullscreen" type="button" data-action="switch" title="Cambiar fuente (S)"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg><span class="ctl-text">Cambiar fuente</span></button>
+          <button class="ctl only-fullscreen" type="button" data-action="guide" title="Canales (G)"><svg class="icon" aria-hidden="true"><use href="#i-list-video"/></svg><span class="ctl-text">Canales</span></button>
+          <button id="mute-btn" class="ctl" type="button" data-action="mute" aria-label="Silenciar" title="Silenciar (M)"><svg class="icon" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
+          <input id="volume" type="range" min="0" max="1" step="0.05" aria-label="Volumen">
+          <button id="fullscreen-btn" class="ctl" type="button" data-action="fullscreen" aria-label="Pantalla completa" title="Pantalla completa (F)"><svg class="icon" aria-hidden="true"><use href="#i-maximize"/></svg></button>
         </div>
       </div>
-      <div id="stream-error" hidden>
-        <div class="stream-error-inner">
-          <div class="stream-error-title">No se pudo cargar el directo</div>
-          <div id="stream-error-msg">Prueba de nuevo en unos segundos.</div>
+
+      <div id="now">
+        <span id="now-number" class="number"></span>
+        <div class="now-text">
+          <h2 id="now-name"></h2>
+          <p id="now-info"></p>
+        </div>
+        <button id="now-favorite" class="btn icon-btn" type="button" aria-pressed="false" aria-label="Favorito"><svg class="icon heart" aria-hidden="true"><use href="#i-heart"/></svg></button>
+        <button class="btn" type="button" data-action="switch" title="Cambiar fuente (S)"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg>Cambiar fuente</button>
+        <button id="sources-btn" class="btn icon-btn" type="button" aria-expanded="false" aria-controls="sources" aria-label="Elegir fuente" title="Elegir fuente"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></button>
+        <button class="btn icon-btn" type="button" data-action="close" aria-label="Apagar" title="Apagar (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <ul id="sources" hidden></ul>
+    </section>
+
+    <section id="guide" aria-label="Canales">
+      <div id="guide-head">
+        <div id="categories" class="chips" role="group" aria-label="Categorías"></div>
+        <div id="groups" class="chips small" role="group" aria-label="Grupos" hidden></div>
+        <div id="guide-tools">
+          <button id="scan-btn" class="tool" type="button"><svg class="icon" aria-hidden="true"><use href="#i-radar"/></svg><span id="scan-label">Comprobar señal</span></button>
+          <label class="tool"><input id="hide-down" type="checkbox">Ocultar sin señal</label>
+          <span id="scan-status" role="status"></span>
         </div>
       </div>
-      <div id="live-controls">
-        <div id="live-badge" class="live-badge"><span class="live-dot"></span><span id="live-label">EN DIRECTO</span></div>
-        <button class="player-btn" type="button" onclick="seekBack10()" aria-label="Retroceder 10 segundos">↶ 10s</button>
-        <button id="go-live-btn" class="player-btn text-btn" type="button" onclick="goLive()" aria-label="Volver al directo" hidden>Directo</button>
-        <div class="player-spacer"></div>
-        <button id="mute-btn" class="player-btn" type="button" onclick="toggleMute()" aria-label="Silenciar">🔊</button>
-        <button class="player-btn" type="button" onclick="toggleFullscreen()" aria-label="Pantalla completa">⛶</button>
-      </div>
-    </div>
-  </div>
-</div>
+      <div id="guide-list" tabindex="-1"></div>
+    </section>
+  </main>
 
-<script src="/js/app.js"></script>
+  <main id="links" hidden></main>
+
+  <main id="vod-content">
+    <div id="vod-loading"><div class="spinner"></div>Cargando VOD…</div>
+    <div id="vod-error" style="display:none">No se pudo cargar VOD.<br><small id="vod-error-msg"></small></div>
+    <div id="vod-home" style="display:none"></div>
+  </main>
+
+  <script src="/vendor/hls.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/vod-home.js"></script>
+  <script src="/js/links.js"></script>
+  <script src="/js/player.js"></script>
+  <script src="/js/app.js"></script>
 </body>
 </html>

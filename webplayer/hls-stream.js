@@ -1,0 +1,105 @@
+const { spawn, execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+let generation = 0;
+
+function probeSegment(file) {
+  return new Promise((resolve, reject) => {
+    execFile('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=codec_name,width,height', '-of', 'json', file
+    ], { timeout: 5000 }, (error, stdout) => {
+      if (error) return reject(error);
+      try { resolve(JSON.parse(stdout).streams?.[0] || null); } catch (parseError) { reject(parseError); }
+    });
+  });
+}
+
+// Repackages one source as HLS. Calls onReady once a real video segment exists,
+// or onFail('dead' | 'busy') once if that never happens. onEnd fires when a
+// stream that was already playing dies on its own.
+function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) {
+  // Every start gets its own folder and URLs, so neither a browser cache nor a
+  // process that is still closing can mix old video into a new stream.
+  const token = `${Date.now().toString(36)}-${++generation}`;
+  const dir = path.join(rootDir, token);
+  fs.mkdirSync(dir, { recursive: true });
+  const playlist = path.join(dir, 'index.m3u8');
+  const startedAt = Date.now();
+  let state = 'starting';
+  let busy = false;
+  let probing = false;
+
+  const child = spawn('ffmpeg', [
+    '-hide_banner', '-loglevel', 'warning', '-nostdin',
+    '-fflags', '+genpts+discardcorrupt',
+    '-i', source.url,
+    '-map', '0:v:0', '-map', '0:a:0?',
+    '-c:v', 'copy',
+    // Browsers cannot decode the MP2/AC-3 audio many broadcasts carry.
+    '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-af', 'aresample=async=1000',
+    '-f', 'hls', '-hls_time', '2', '-hls_list_size', '12', '-hls_delete_threshold', '4',
+    '-hls_flags', 'delete_segments+omit_endlist+temp_file',
+    '-hls_segment_filename', path.join(dir, 'seg%06d.ts'),
+    playlist
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  child.stderr.on('data', data => {
+    // The proxy answers 503/403 when it has no free slot: not the link's fault.
+    if (state === 'starting' && /HTTP error (?:503|403)/.test(String(data))) busy = true;
+  });
+
+  const poll = setInterval(async () => {
+    if (state !== 'starting' || probing || !fs.existsSync(playlist)) return;
+    const segment = fs.readdirSync(dir).find(name => name.endsWith('.ts'));
+    if (!segment) return;
+    probing = true;
+    let video = null;
+    try { video = await probeSegment(path.join(dir, segment)); } catch { /* handled below */ }
+    if (state !== 'starting') return;
+    if (!video?.height) return finish('dead');
+    state = 'ready';
+    clearInterval(poll);
+    onReady({ height: video.height, codec: video.codec_name, startMs: Date.now() - startedAt });
+  }, 150);
+
+  function cleanup() {
+    clearInterval(poll);
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 1500).unref();
+    }
+    // ffmpeg may still be closing its last segment.
+    const remove = () => fs.rmSync(dir, { recursive: true, force: true });
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) remove();
+    else child.once('exit', remove);
+  }
+
+  function finish(reason) {
+    if (state === 'stopped') return;
+    const wasReady = state === 'ready';
+    state = 'stopped';
+    cleanup();
+    if (wasReady) onEnd();
+    else onFail(reason);
+  }
+
+  child.on('error', () => finish('dead'));
+  child.on('exit', () => finish(busy ? 'busy' : 'dead'));
+
+  return {
+    token,
+    dir,
+    startedAt,
+    stop() {
+      if (state === 'stopped') return;
+      state = 'stopped';
+      cleanup();
+    }
+  };
+}
+
+module.exports = { startHlsStream };

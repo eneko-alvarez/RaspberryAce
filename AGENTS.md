@@ -6,7 +6,7 @@ This repository defines a RaspberryAce/AceStream Docker Compose stack. Treat the
 
 - `docker-compose.yml`: orchestrates all services on the `aceproxy-net` network.
 - `httproxy/`: HTTPAceProxy submodule used as the proxy service on port `8888`. Treat it as an external component unless the change is specifically for that codebase.
-- `webplayer/peer-checks.js`: manual subgroup peer checks through the existing proxy; no separate checker service.
+- `webplayer/channel-guide.js`: turns the raw playlist into numbered channels, each with all its links. `webplayer/tuner.js` finds the link that works. See `docs/TV.md`.
 - `webplayer/`: Node/Express service in `webplayer/server.js`; exposes the UI and starts ffmpeg HLS streams on port `8890`.
 - Static web assets live under `webplayer/public/` and `httproxy/http/`.
 
@@ -17,10 +17,11 @@ This repository defines a RaspberryAce/AceStream Docker Compose stack. Treat the
   - `62062`: AceStream API
   - `8621`: AceStream P2P
 - `webplayer` consumes `/aio` directly from `httproxy`.
-- Availability checks run manually per subgroup: `webplayer/video-probe.js` reads
-  the proxy stream and decodes a short video sample with FFmpeg. Passive engine
-  measurements come from `/statplugin?action=stream_status`. Only one job and one
-  probe run at a time (30 seconds per channel); results are cached for two minutes.
+- Changing channel (`POST /api/tune`) opens up to four links at once and keeps the
+  first with decodable video. `PROXY_SLOTS` (5) must match `MAX_CONCURRENT_CHANNELS`
+  in `httproxy`. Results are remembered in `/data/source-health.json`.
+- `webplayer/signal-scan.js` checks channels on request and, every 30 minutes and
+  only while nothing is playing, favourites and recent channels.
 
 ## Build, Test, and Development Commands
 
@@ -45,7 +46,7 @@ Node code uses CommonJS (`require`), semicolons, `const`/`let`, and Express rout
 
 ## Testing Guidelines
 
-There is no formal test suite in the current repository. For configuration changes, validate with:
+For configuration changes, validate with:
 
 ```sh
 docker compose config
@@ -57,14 +58,15 @@ For `webplayer` changes:
 
 ```sh
 node --check webplayer/server.js
+node --test webplayer/*.test.js
 docker compose up -d --build webplayer
 ```
 
-Then check `http://localhost:8890/api/channels` and `http://localhost:8890/`.
+Then check `http://localhost:8890/api/guide` and `http://localhost:8890/`.
 
 ## Commit & Pull Request Guidelines
 
-Recent commits use short, direct summaries, but no strict convention is enforced. Prefer concise present-tense messages that identify the affected service, for example `webplayer: add subgroup peer checks`.
+Recent commits use short, direct summaries, but no strict convention is enforced. Prefer concise present-tense messages that identify the affected service, for example `webplayer: add channel guide`.
 
 Pull requests should include a short description, services changed, validation commands run, and any required configuration changes. Include screenshots for visible `webplayer` or proxy UI changes. Note any `httproxy` submodule updates explicitly.
 

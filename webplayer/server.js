@@ -1,17 +1,26 @@
 const express = require('express');
-const { spawn, execFile } = require('child_process');
+const { execFile } = require('child_process');
+const { createHash } = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const http = require('http');
 const { createSharedState } = require('./shared-state');
-const { createPeerChecks } = require('./peer-checks');
-const { probeVideo } = require('./video-probe');
+const { fetchPlaylist, parsePlaylist } = require('./playlist');
+const { buildGuide, CATEGORIES } = require('./channel-guide');
+const { createSourceHealth } = require('./source-health');
+const { startHlsStream } = require('./hls-stream');
+const { createTuner } = require('./tuner');
+const { createSignalScan } = require('./signal-scan');
 
 const app = express();
 const PROXY_HOST = process.env.PROXY_HOST || 'httproxy';
 const PROXY_PORT = process.env.PROXY_PORT || '8888';
-const HLS_DIR = '/tmp/hls';
-const HLS_START_TIMEOUT_MS = 45000;
+// Same limit as MAX_CONCURRENT_CHANNELS in httproxy.
+const PROXY_SLOTS = Number(process.env.PROXY_SLOTS || 5);
+// Links tried at the same time when changing channel.
+const RACE_WIDTH = Number(process.env.RACE_WIDTH || 4);
+const HLS_DIR = process.env.HLS_DIR || '/tmp/hls';
+const DATA_DIR = process.env.DATA_DIR || '/data';
+const GUIDE_TTL_MS = 10 * 60 * 1000;
 const WEBPLAYER_PORT = Number(process.env.PORT || 8890);
 const TMDB_API_BASE_URL = process.env.TMDB_API_BASE_URL || 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE_URL = process.env.TMDB_IMAGE_BASE_URL || 'https://image.tmdb.org/t/p';
@@ -22,120 +31,8 @@ const TMDB_CACHE_TTL_MS = Number(process.env.TMDB_CACHE_TTL_MS || 1000 * 60 * 30
 const VOD_PROVIDER_BASE_URL = process.env.VOD_PROVIDER_BASE_URL || 'https://api.eneko.com';
 const VOD_PROVIDER_TOKEN = process.env.VOD_PROVIDER_TOKEN || '';
 const DEFAULT_MATCH_SOURCE = 'https://tiroalpalooffi.org/';
-const sharedState = createSharedState(path.join(process.env.DATA_DIR || '/data', 'shared-state.json'));
+const sharedState = createSharedState(path.join(DATA_DIR, 'shared-state.json'));
 let activeMatchScrape;
-
-const SUBGROUP_RULES = [
-  { group: 'Deportes', label: 'DAZN', patterns: ['dazn'] },
-  { group: 'Deportes', label: 'Movistar', patterns: ['movistar', 'vamos', 'm\\+'] },
-  { group: 'Deportes', label: 'LaLiga', patterns: ['laliga', 'la liga', 'hypermotion', 'liga ea'] },
-  { group: 'Deportes', label: 'Champions', patterns: ['champions', 'liga de campeones', 'uefa'] },
-  { group: 'Deportes', label: 'Mundial', patterns: ['mundial', 'world cup', 'copa mundial'] },
-  { group: 'Deportes', label: 'Copa del Rey', patterns: ['copa del rey'] },
-  { group: 'Deportes', label: 'Primera RFEF', patterns: ['primera rfef', '1 rfef'] },
-  { group: 'Deportes', label: 'Formula 1', patterns: ['f1', 'formula 1', 'formula uno'] },
-  { group: 'Deportes', label: 'MotoGP', patterns: ['motogp', 'moto gp'] },
-  { group: 'Deportes', label: 'Tenis', patterns: ['tenis', 'tennis'] },
-  { group: 'Deportes', label: 'Basket', patterns: ['basket', 'baloncesto', 'nba', 'acb', 'euroleague'] },
-  { group: 'Deportes', label: 'Golf', patterns: ['golf'] },
-  { group: 'Deportes', label: 'UFC', patterns: ['ufc', 'mma'] },
-  { group: 'Deportes', label: 'Eurosport', patterns: ['eurosport'] },
-  { group: 'Deportes', label: 'ESPN', patterns: ['espn'] },
-  { group: 'Deportes', label: 'beIN Sports', patterns: ['bein'] },
-  { group: 'Deportes', label: 'Sky Sports', patterns: ['sky sport', 'sky sports'] },
-  { group: 'Deportes', label: 'BT Sport', patterns: ['bt sport', 'bt sports', 'tnt sports'] },
-  { group: 'Deportes', label: 'Sport TV', patterns: ['sport tv'] },
-  { group: 'Deportes', label: 'Viaplay', patterns: ['viaplay'] },
-  { group: 'Deportes', label: 'Eventos', patterns: ['evento', 'eventos', 'ppv', 'multi', 'directo'] },
-
-  { group: 'Cine y Series', label: 'Movistar', patterns: ['movistar', 'm\\+'] },
-  { group: 'Cine y Series', label: 'HBO', patterns: ['hbo'] },
-  { group: 'Cine y Series', label: 'AMC', patterns: ['amc'] },
-  { group: 'Cine y Series', label: 'AXN', patterns: ['axn'] },
-  { group: 'Cine y Series', label: 'TNT', patterns: ['tnt'] },
-  { group: 'Cine y Series', label: 'Warner', patterns: ['warner'] },
-  { group: 'Cine y Series', label: 'Paramount', patterns: ['paramount'] },
-  { group: 'Cine y Series', label: 'Comedia', patterns: ['comedy', 'comedia'] },
-  { group: 'Cine y Series', label: 'Series', patterns: ['series', 'serie'] },
-
-  { group: 'Infantil', label: 'Disney', patterns: ['disney'] },
-  { group: 'Infantil', label: 'Nickelodeon', patterns: ['nick', 'nickelodeon'] },
-  { group: 'Infantil', label: 'Cartoon Network', patterns: ['cartoon'] },
-  { group: 'Infantil', label: 'Clan', patterns: ['clan'] },
-  { group: 'Infantil', label: 'Boing', patterns: ['boing'] },
-
-  { group: 'Documentales', label: 'Discovery', patterns: ['discovery'] },
-  { group: 'Documentales', label: 'National Geographic', patterns: ['nat geo', 'national geographic'] },
-  { group: 'Documentales', label: 'Historia', patterns: ['history', 'historia'] },
-  { group: 'Documentales', label: 'Viajes', patterns: ['travel', 'viajar', 'viajes'] },
-
-  { group: 'Noticias', label: '24h', patterns: ['24h', '24 horas'] },
-  { group: 'Noticias', label: 'CNN', patterns: ['cnn'] },
-  { group: 'Noticias', label: 'Euronews', patterns: ['euronews'] },
-  { group: 'Noticias', label: 'BBC', patterns: ['bbc'] },
-
-  { group: 'Musica', label: 'MTV', patterns: ['mtv'] },
-  { group: 'Musica', label: 'VH1', patterns: ['vh1'] },
-  { group: 'Musica', label: 'Radio', patterns: ['radio'] },
-
-  { group: 'Regional', label: 'Andalucia', patterns: ['andalucia', 'canal sur'] },
-  { group: 'Regional', label: 'Catalunya', patterns: ['catalunya', 'cataluna', 'tv3', '3cat'] },
-  { group: 'Regional', label: 'Madrid', patterns: ['madrid', 'telemadrid'] },
-  { group: 'Regional', label: 'Galicia', patterns: ['galicia', 'tvg'] },
-  { group: 'Regional', label: 'Euskadi', patterns: ['euskadi', 'etb'] },
-  { group: 'Regional', label: 'Valencia', patterns: ['valencia', 'apunt', 'a punt'] },
-];
-
-const MAIN_GROUPS = new Set([
-  'deportes',
-  'generalistas',
-  'noticias',
-  'cine y series',
-  'infantil',
-  'documentales',
-  'musica',
-  'regional',
-  'internacional',
-  'adultos',
-  'religion',
-  'otros',
-]);
-
-const GENERIC_SUBGROUPS = new Set([
-  'sport',
-  'sports',
-  'deporte',
-  'deportes',
-  'movies',
-  'movie',
-  'cine',
-  'series',
-  'kids',
-  'infantil',
-  'regional',
-  'general',
-  'tv',
-  'canales',
-  'channels',
-  'otros',
-  'other',
-  'unknown',
-  'sin grupo',
-  'educational',
-  'entertaining',
-  'informational',
-  'documentaries',
-  'documentary',
-  'music',
-  'musica',
-  'fashion',
-  'amateur',
-  'acepl',
-  'newera',
-  'elcano',
-  'misterchire',
-  'af1c1onados',
-]);
 
 app.use(express.json());
 
@@ -144,159 +41,182 @@ app.use(express.json());
 fs.rmSync(HLS_DIR, { recursive: true, force: true });
 fs.mkdirSync(HLS_DIR, { recursive: true });
 
-const activeStreams = {};
 const tmdbCache = new Map();
-let streamGeneration = 0;
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, stream] of Object.entries(activeStreams)) {
-    if (now - stream.lastAccess > 120000) {
-      console.log(`Stopping idle stream: ${id}`);
-      stream.process.kill();
-      fs.rmSync(stream.dir, { recursive: true, force: true });
-      if (activeStreams[id] === stream) delete activeStreams[id];
-    }
+const health = createSourceHealth(path.join(DATA_DIR, 'source-health.json'));
+const tuner = createTuner({
+  health,
+  slots: PROXY_SLOTS,
+  raceWidth: RACE_WIDTH,
+  startStream: (source, handlers) => startHlsStream(source, HLS_DIR, handlers),
+  onTuned: channelId => sharedState.addRecent(channelId),
+  onActivity: () => scan.yieldSlots()
+});
+const scan = createSignalScan({ tuner, health });
+
+// The lists change a few times a day; the last good copy is kept if they fail.
+let playlist = { channels: null, version: null, at: 0, loading: null };
+let guideCache = { key: null, channels: [], byId: new Map() };
+
+async function loadPlaylist() {
+  if (!playlist.loading) {
+    playlist.loading = fetchPlaylist(PROXY_HOST, PROXY_PORT)
+      .then(m3u => {
+        const channels = parsePlaylist(m3u);
+        if (!channels.length) throw new Error('La lista de canales está vacía');
+        playlist.channels = channels;
+        playlist.version = createHash('sha1').update(m3u).digest('hex').slice(0, 12);
+        playlist.at = Date.now();
+      })
+      .finally(() => { playlist.loading = null; });
   }
-}, 30000);
-
-// Fetch raw M3U from httproxy
-function fetchM3U() {
-  return new Promise((resolve, reject) => {
-    const req = http.get(`http://${PROXY_HOST}:${PROXY_PORT}/aio`, (res) => {
-      if (res.statusCode !== 200) { res.resume(); reject(new Error(`Playlist HTTP ${res.statusCode}`)); return; }
-      res.on('error', reject);
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => resolve(data));
-    }).on('error', reject);
-    const deadline = setTimeout(() => req.destroy(new Error('Playlist timeout')), 30000);
-    req.on('close', () => clearTimeout(deadline));
-  });
+  return playlist.loading;
 }
 
-// Parse M3U and return structured JSON
-// Handles #EXTGRP lines between #EXTINF and URL
-async function channelCatalog() {
-    const m3u = await fetchM3U();
-    const lines = m3u.split('\n').map(l => l.trim()).filter(Boolean);
-    const channels = [];
+async function getGuide() {
+  if (!playlist.channels) await loadPlaylist();
+  else if (Date.now() - playlist.at > GUIDE_TTL_MS) loadPlaylist().catch(error => console.error('Playlist refresh failed:', error.message));
 
-    for (let i = 0; i < lines.length; i++) {
-      if (!lines[i].startsWith('#EXTINF')) continue;
-
-      const infLine = lines[i];
-
-      // Extract fields from #EXTINF
-      const nameMatch = infLine.match(/,(.+)$/);
-      const groupMatch = infLine.match(/group-title="([^"]*)"/);
-      const rawGroupMatch = infLine.match(/raw-group="([^"]*)"/);
-      const logoMatch = infLine.match(/tvg-logo="([^"]*)"/);
-      const tvgIdMatch = infLine.match(/tvg-id="([^"]*)"/);
-
-      // Find next non-# line (the URL), skipping #EXTGRP etc.
-      let url = null;
-      for (let j = i + 1; j < lines.length && j < i + 5; j++) {
-        if (!lines[j].startsWith('#')) { url = lines[j]; break; }
-      }
-
-      if (!url || !nameMatch) continue;
-
-      // Replace internal docker hostname with the server's own proxy
-      // The stream endpoint will fetch server-side, so we just store the original URL
-      // but rewrite httproxy -> PROXY_HOST (already correct for server-side fetch)
-      const name = nameMatch[1].trim();
-      const group = groupMatch ? groupMatch[1] : 'Sin grupo';
-      const rawGroup = rawGroupMatch ? rawGroupMatch[1] : group;
-      const tvgId = tvgIdMatch ? tvgIdMatch[1] : null;
-      const contentId = extractContentId(url);
-      const subgroups = inferSubgroups(group, name, tvgId, rawGroup);
-
-      channels.push({
-        name: nameMatch[1].trim(),
-        group,
-        rawGroup,
-        subgroups,
-        logo: logoMatch ? logoMatch[1] : null,
-        tvgId,
-        contentId,
-        // Encode original internal URL for use with /stream/:id endpoint
-        streamId: Buffer.from(url).toString('base64')
-      });
-    }
-
-    channels.unshift(...sharedSnapshot().customChannels);
-
-    const grouped = {};
-    const subgrouped = {};
-    for (const ch of channels) {
-      if (!grouped[ch.group]) grouped[ch.group] = [];
-      grouped[ch.group].push(ch);
-      if (!subgrouped[ch.group]) subgrouped[ch.group] = {};
-      for (const subgroup of ch.subgroups) {
-        if (!subgrouped[ch.group][subgroup]) subgrouped[ch.group][subgroup] = [];
-        subgrouped[ch.group][subgroup].push(ch);
-      }
-    }
-
-    return { channels, grouped, subgrouped: orderSubgrouped(subgrouped), total: channels.length };
+  const custom = sharedState.snapshot().customChannels;
+  const key = `${playlist.version}:${custom.map(channel => channel.contentId).join()}`;
+  if (guideCache.key !== key) {
+    const channels = buildGuide([...custom.map(customSource), ...playlist.channels]);
+    guideCache = { key, channels, byId: new Map(channels.map(channel => [channel.id, channel])) };
+    const bySource = new Map(channels.flatMap(channel => channel.sources.map(source => [source.id, channel.id])));
+    sharedState.migrateFavorites(favorite => {
+      const url = favorite.startsWith('stream:') ? Buffer.from(favorite.slice(7), 'base64').toString('utf8') : favorite;
+      return bySource.get(url.match(/[a-f0-9]{40}/i)?.[0].toLowerCase()) || null;
+    });
+  }
+  return guideCache;
 }
 
-app.get('/api/channels', async (req, res) => {
-  try {
-    res.json(await channelCatalog());
-  } catch (e) {
-    console.error(e);
-    res.status(502).json({ error: e.message });
-  }
-});
-
-const peerChecks = createPeerChecks((id, options) => probeVideo(PROXY_HOST, PROXY_PORT, id, options));
-app.get('/api/peer-checks', (req, res) => {
-  res.set('Cache-Control', 'no-store').json(peerChecks.snapshot());
-});
-app.post('/api/peer-checks', async (req, res) => {
-  try {
-    const { group, subgroup, range = 'all', stopOnGreen = false } = req.body || {};
-    if (typeof group !== 'string' || typeof subgroup !== 'string') {
-      return res.status(400).json({ error: 'Selecciona un subgrupo' });
-    }
-    const catalog = await channelCatalog();
-    const channels = catalog.channels.filter(ch => ch.group === group && ch.subgroups.includes(subgroup));
-    if (!channels.length) return res.status(404).json({ error: 'Subgrupo no encontrado' });
-    res.status(202).json(peerChecks.start(group, subgroup, channels, { range: String(range), stopOnGreen: stopOnGreen === true }));
-  } catch (error) {
-    res.status(error.status || 502).json({ error: error.message });
-  }
-});
-app.post('/api/peer-checks/cancel', (req, res) => res.json(peerChecks.cancel()));
-
-function customChannel(record) {
-  const { contentId } = record;
-  const channelUrl = `http://${PROXY_HOST}:${PROXY_PORT}/content_id/${contentId}/stream.ts`;
+function customSource({ contentId, expiresAt }) {
   return {
-    ...record,
-    name: `Custom ${contentId.slice(0, 8)}`,
+    name: `ID ${contentId.slice(0, 8)}`,
     group: 'Custom',
-    rawGroup: 'Manual',
-    subgroups: ['Manual'],
-    logo: null,
-    tvgId: null,
-    streamId: Buffer.from(channelUrl).toString('base64')
+    contentId,
+    expiresAt,
+    url: `http://${PROXY_HOST}:${PROXY_PORT}/content_id/${contentId}/stream.ts`
   };
 }
 
+app.get('/api/guide', async (req, res) => {
+  try {
+    const { key, channels } = await getGuide();
+    res.set('Cache-Control', 'no-store').json({
+      version: key,
+      categories: CATEGORIES,
+      channels: channels.map(({ sources, ...channel }) => ({ ...channel, sources: sources.length }))
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(502).json({ error: 'No se pudieron leer las listas de canales' });
+  }
+});
+
 function sharedSnapshot() {
-  const state = sharedState.snapshot();
-  return { ...state, customChannels: state.customChannels.map(customChannel) };
+  const { revision, favorites, recents = [], links } = sharedState.snapshot();
+  return {
+    revision,
+    links,
+    recents,
+    favorites: favorites.filter(key => key.startsWith('channel:')).map(key => key.slice(8))
+  };
 }
+
+// Everything that changes while the page is open, in one small poll.
+app.get('/api/status', async (req, res) => {
+  try {
+    const { key, channels, byId } = await getGuide();
+    const shared = sharedSnapshot();
+    scan.keepFresh([...new Set([...shared.favorites, ...shared.recents])].map(id => byId.get(id)).filter(Boolean));
+    const signals = {};
+    for (const channel of channels) {
+      const signal = health.signal(channel);
+      if (signal !== 'unknown') signals[channel.id] = signal;
+    }
+    res.set('Cache-Control', 'no-store').json({ ...shared, version: key, signals, scan: scan.snapshot() });
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+async function findChannel(id, res) {
+  const channel = (await getGuide()).byId.get(id);
+  if (!channel) res.status(404).json({ error: 'Ese canal ya no está en las listas' });
+  return channel;
+}
+
+const validClientId = id => typeof id === 'string' && /^[\w-]{8,64}$/.test(id);
+
+app.post('/api/tune', async (req, res) => {
+  const { channelId, clientId, reason = 'zap', from = null, sourceId = null, hevc } = req.body || {};
+  if (!validClientId(clientId) || !['zap', 'stalled', 'switch'].includes(reason)) {
+    return res.status(400).json({ error: 'Petición no válida' });
+  }
+  try {
+    const channel = await findChannel(channelId, res);
+    if (!channel) return;
+    if (sourceId && !channel.sources.some(source => source.id === sourceId)) {
+      return res.status(404).json({ error: 'Esa fuente ya no está en las listas' });
+    }
+    res.status(202).json(tuner.tune({ channel, clientId, reason, from, sourceId, hevc: hevc === true }));
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+app.get('/api/tune/:id', (req, res) => {
+  const status = tuner.status(req.params.id);
+  if (!status) return res.status(404).json({ error: 'Búsqueda terminada' });
+  res.set('Cache-Control', 'no-store').json(status);
+});
+
+// Also called with sendBeacon when the page is closed.
+app.post('/api/release', express.text(), (req, res) => {
+  const clientId = typeof req.body === 'string' ? req.body : req.body?.clientId;
+  if (validClientId(clientId)) tuner.release(clientId);
+  res.status(204).end();
+});
+
+app.get('/api/channels/:id/sources', async (req, res) => {
+  try {
+    const channel = await findChannel(req.params.id, res);
+    if (!channel) return;
+    res.set('Cache-Control', 'no-store').json(health.rank(channel.sources, { hevc: true }).map(source => ({
+      id: source.id,
+      name: source.name,
+      provider: /\w/.test(source.provider || '') ? source.provider : null,
+      height: health.get(source.id)?.height || source.height,
+      verified: Boolean(health.get(source.id)?.height),
+      state: health.state(source.id)
+    })));
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+
+app.post('/api/scan', async (req, res) => {
+  const { label, channelIds } = req.body || {};
+  if (typeof label !== 'string' || !Array.isArray(channelIds) || channelIds.length > 2000) {
+    return res.status(400).json({ error: 'Petición no válida' });
+  }
+  try {
+    const { byId } = await getGuide();
+    res.status(202).json(scan.start(label.slice(0, 60), channelIds.map(id => byId.get(id)).filter(Boolean)));
+  } catch (error) {
+    res.status(502).json({ error: error.message });
+  }
+});
+app.post('/api/scan/cancel', (req, res) => res.json(scan.cancel()));
 
 app.get('/api/shared-state', (req, res) => {
   res.set('Cache-Control', 'no-store').json(sharedSnapshot());
 });
 
 function validFavoriteKey(key) {
-  return typeof key === 'string' && key.length <= 4096 && /^(stream|content|tvg|name):.+$/.test(key);
+  return typeof key === 'string' && /^channel:.{1,300}$/.test(key);
 }
 
 app.put('/api/favorites', (req, res) => {
@@ -305,16 +225,6 @@ app.put('/api/favorites', (req, res) => {
     return res.status(400).json({ error: 'Favorito inválido' });
   }
   sharedState.setFavorite(key, favorite);
-  res.json(sharedSnapshot());
-});
-
-// Merge each browser's old favorites once, without replacing other devices' choices.
-app.post('/api/favorites/import', (req, res) => {
-  const keys = req.body?.favorites;
-  if (!Array.isArray(keys) || keys.length > 10000 || !keys.every(validFavoriteKey)) {
-    return res.status(400).json({ error: 'Favoritos inválidos' });
-  }
-  sharedState.importFavorites(keys);
   res.json(sharedSnapshot());
 });
 
@@ -388,8 +298,8 @@ app.post('/api/custom-channel', (req, res) => {
   if (!contentId) {
     return res.status(400).json({ error: 'Introduce un content id AceStream válido' });
   }
-  const state = sharedState.addCustom(contentId);
-  res.json(customChannel(state.customChannels.find(channel => channel.contentId === contentId)));
+  sharedState.addCustom(contentId);
+  res.json({ channelId: `id-${contentId}` });
 });
 
 // Expire persisted records even when no browser is connected.
@@ -512,76 +422,22 @@ app.get('/api/vod/:mediaType/:id', async (req, res) => {
   }
 });
 
-// Start or reuse HLS stream
-app.get('/stream/:channelId/index.m3u8', (req, res) => {
-  const { channelId } = req.params;
-  let channelUrl;
-  try {
-    channelUrl = Buffer.from(channelId, 'base64').toString('utf8');
-  } catch {
-    return res.status(400).send('Invalid channel ID');
-  }
-
-  const streamDir = path.join(HLS_DIR, channelId);
-  const playlistPath = path.join(streamDir, 'index.m3u8');
-
-  if (activeStreams[channelId]) {
-    activeStreams[channelId].lastAccess = Date.now();
-    waitForFile(playlistPath, HLS_START_TIMEOUT_MS)
-      .then(() => sendLiveFile(res, playlistPath))
-      .catch(() => res.status(504).send('Stream timeout'));
-    return;
-  }
-
-  // A stopped or failed ffmpeg process may have left a valid-looking manifest.
-  // Remove it before starting so waitForFile cannot return stale content.
-  fs.rmSync(streamDir, { recursive: true, force: true });
-  fs.mkdirSync(streamDir, { recursive: true });
-  console.log(`Starting stream: ${channelUrl}`);
-
-  // A unique prefix prevents clients from matching a new segment with a cached
-  // segment URL from an earlier run of the same channel.
-  const generation = `${Date.now()}-${++streamGeneration}`;
-
-  const ffmpeg = spawn('ffmpeg', [
-    '-re', '-i', channelUrl,
-    '-c', 'copy',
-    '-f', 'hls',
-    '-hls_time', '2',
-    '-hls_list_size', '5',
-    '-hls_flags', 'delete_segments+omit_endlist+temp_file',
-    '-hls_segment_filename', path.join(streamDir, `${generation}-seg%06d.ts`),
-    playlistPath
-  ]);
-
-  const stream = { process: ffmpeg, lastAccess: Date.now(), dir: streamDir };
-  activeStreams[channelId] = stream;
-
-  ffmpeg.stderr.on('data', d => process.stdout.write(d));
-  ffmpeg.on('exit', code => {
-    console.log(`ffmpeg exit (${code}) for ${channelId}`);
-    // Do not let a delayed exit event remove a newer stream for this channel.
-    if (activeStreams[channelId] === stream) {
-      delete activeStreams[channelId];
-      fs.rmSync(streamDir, { recursive: true, force: true });
-    }
-  });
-
-  waitForFile(playlistPath, HLS_START_TIMEOUT_MS)
-    .then(() => sendLiveFile(res, playlistPath))
-    .catch(() => res.status(504).send('Stream timeout'));
-});
-
-app.get('/stream/:channelId/:segment', (req, res) => {
-  const { channelId, segment } = req.params;
-  if (activeStreams[channelId]) activeStreams[channelId].lastAccess = Date.now();
-  sendLiveFile(res, path.join(HLS_DIR, channelId, segment));
+app.get('/live/:token/:file', (req, res) => {
+  const { token, file } = req.params;
+  if (!/^(?:index\.m3u8|seg\d+\.ts)$/.test(file)) return res.status(404).end();
+  const clientId = validClientId(req.query.client) ? req.query.client : null;
+  const dir = tuner.touch(token, clientId);
+  if (!dir) return res.status(404).end();
+  sendLiveFile(res, path.join(dir, file));
 });
 
 app.get('/vod/:mediaType/:id', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'vod-detail.html'));
 });
 
+app.get('/vendor/hls.js', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=86400').sendFile(require.resolve('hls.js/dist/hls.min.js'));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 function sendLiveFile(res, filePath) {
@@ -591,18 +447,9 @@ function sendLiveFile(res, filePath) {
     Expires: '0',
     'Surrogate-Control': 'no-store'
   });
-  res.sendFile(filePath);
-}
-
-function waitForFile(filePath, timeout) {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const check = () => {
-      if (fs.existsSync(filePath)) return resolve();
-      if (Date.now() - start > timeout) return reject();
-      setTimeout(check, 500);
-    };
-    check();
+  res.sendFile(filePath, error => {
+    // A segment may be rotated out between the playlist and this request.
+    if (error && !res.headersSent) res.status(404).end();
   });
 }
 
@@ -788,122 +635,14 @@ function normalizeAceContentId(input) {
   return /^[a-fA-F0-9]{40}$/.test(candidate) ? candidate.toLowerCase() : null;
 }
 
-function extractContentId(url) {
-  const match = String(url || '').match(/\/(?:content_id|pid|infohash)\/([a-fA-F0-9]{40})\//);
-  return match ? match[1].toLowerCase() : null;
-}
-
-function normalizeText(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
-function inferSubgroups(group, name, tvgId, rawGroup) {
-  const text = normalizeText(`${name || ''} ${tvgId || ''} ${rawGroup || ''}`);
-  const labels = [];
-
-  for (const rule of SUBGROUP_RULES) {
-    if (rule.group !== group) continue;
-    if (rule.patterns.some(pattern => new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`, 'i').test(text))) {
-      labels.push(rule.label);
-    }
-  }
-
-  labels.push(...rawGroupSubgroups(group, rawGroup));
-
-  if (!labels.length) labels.push('Otros');
-  return [...new Set(labels)];
-}
-
-function rawGroupSubgroups(group, rawGroup) {
-  const labels = [];
-  const parts = String(rawGroup || '')
-    .split(/\s*(?:,|\/|\||>|»|\s-\s)\s*/)
-    .map(cleanSubgroupLabel)
-    .filter(Boolean);
-
-  for (const label of parts) {
-    const normalized = normalizeText(label).trim();
-    if (!normalized || MAIN_GROUPS.has(normalized) || GENERIC_SUBGROUPS.has(normalized)) continue;
-    if (normalizeText(group) === normalized) continue;
-    if (matchesStaticSubgroup(group, label)) continue;
-    if (label.length < 3 || label.length > 28) continue;
-    labels.push(label);
-  }
-
-  return labels;
-}
-
-function cleanSubgroupLabel(value) {
-  const cleaned = String(value || '')
-    .replace(/^\d+(?:\.\d+)?\s*/, '')
-    .replace(/\.(?:w3u|m3u8?|json)$/i, '')
-    .replace(/[_#]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!cleaned || /https?:\/\//i.test(cleaned)) return null;
-  const normalized = normalizeText(cleaned);
-  const known = {
-    dazn: 'DAZN',
-    espn: 'ESPN',
-    ufc: 'UFC',
-    nba: 'NBA',
-    acb: 'ACB',
-    laliga: 'LaLiga',
-    'la liga': 'LaLiga',
-    motogp: 'MotoGP',
-    'moto gp': 'MotoGP',
-    mundial: 'Mundial',
-    eurosport: 'Eurosport',
-    'bein sport': 'beIN Sports',
-    'bein sports': 'beIN Sports',
-    'copa del rey': 'Copa del Rey',
-    'primera rfef': 'Primera RFEF',
-  };
-  if (normalized.includes('mundial')) return 'Mundial';
-  if (known[normalized]) return known[normalized];
-
-  return cleaned
-    .split(' ')
-    .map(word => word.length <= 3 && word === word.toUpperCase() ? word : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
-}
-
-function matchesStaticSubgroup(group, label) {
-  const text = normalizeText(label);
-  return SUBGROUP_RULES.some(rule => {
-    if (rule.group !== group) return false;
-    return rule.patterns.some(pattern => new RegExp(`(^|[^a-z0-9])${pattern}([^a-z0-9]|$)`, 'i').test(text));
+// Leave no ffmpeg behind and keep what was learned about each link.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    scan.stop();
+    tuner.stop();
+    health.save();
+    setTimeout(() => process.exit(0), 300);
   });
-}
-
-function orderSubgrouped(subgrouped) {
-  const ordered = {};
-  for (const [group, subgroups] of Object.entries(subgrouped)) {
-    const preferred = SUBGROUP_RULES
-      .filter(rule => rule.group === group)
-      .map(rule => rule.label);
-    const preferredSet = new Set(preferred);
-    const labels = Object.keys(subgroups);
-    const dynamicLabels = labels
-      .filter(label => !preferredSet.has(label) && label !== 'Otros')
-      .filter(label => subgroups[label].length >= 2)
-      .sort((a, b) => subgroups[b].length - subgroups[a].length || a.localeCompare(b, 'es'))
-      .slice(0, 24);
-    const sortedLabels = [
-      ...preferred.filter(label => subgroups[label]),
-      ...dynamicLabels,
-      ...labels.filter(label => label === 'Otros')
-    ];
-    ordered[group] = {};
-    for (const label of sortedLabels) {
-      ordered[group][label] = subgroups[label];
-    }
-  }
-  return ordered;
 }
 
 app.listen(WEBPLAYER_PORT, () => console.log(`Webplayer on :${WEBPLAYER_PORT}`));

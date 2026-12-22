@@ -38,6 +38,23 @@ function createSharedState(file, now = Date.now) {
 
   return {
     snapshot,
+    // Turns v1 favourites (one per link) into channel favourites. `resolve` returns
+    // the channel id for an old key, or null while its link is not in the lists.
+    migrateFavorites(resolve) {
+      const favorites = [];
+      for (const key of state.favorites) {
+        const id = key.startsWith('channel:') ? null : resolve(key);
+        favorites.push(id ? `channel:${id}` : key);
+      }
+      const unique = [...new Set(favorites)];
+      if (unique.join('\n') === state.favorites.join('\n')) return;
+      if (!fs.existsSync(`${file}.v1`)) fs.copyFileSync(file, `${file}.v1`);
+      commit({ ...state, favorites: unique });
+    },
+    addRecent(id) {
+      const recents = [id, ...(state.recents || []).filter(other => other !== id)].slice(0, 8);
+      if (recents.join('\n') !== (state.recents || []).join('\n')) commit({ ...state, recents });
+    },
     getMatchSource() {
       return state.matchSource;
     },

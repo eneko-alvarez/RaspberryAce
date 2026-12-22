@@ -3,7 +3,11 @@
 !webplayer/
 !webplayer/server.js
 !webplayer/shared-state.js
-!webplayer/peer-checks.js
-!webplayer/video-probe.js
+!webplayer/playlist.js
+!webplayer/channel-guide.js
+!webplayer/source-health.js
+!webplayer/hls-stream.js
+!webplayer/tuner.js
+!webplayer/signal-scan.js
 !webplayer/public/
 !webplayer/public/**
