@@ -9,6 +9,10 @@ key="$here/../.local/tv-signing"
 [ -s "$key/tv-mac" ] || exit 0
 
 # The router may have given the TV another address: look for its network card.
+# One ping to each address of the home network makes it show up whatever it is playing.
+net=$(ip -4 route get 1.1.1.1 | grep -oE 'src [0-9.]+' | cut -d' ' -f2 | cut -d. -f1-3)
+for i in $(seq 1 254); do ping -c1 -W1 "$net.$i" > /dev/null 2>&1 & done
+wait || true
 for tv in $(ip neigh | grep -iF "$(cat "$key/tv-mac")" | awk '{print $1}' | sort -u); do
   timeout 2 bash -c "echo > /dev/tcp/$tv/9922" 2> /dev/null || continue
   timeout 60 docker run --rm -i --network host -u "$(id -u):$(id -g)" -e HOME=/key -e TV="$tv" \

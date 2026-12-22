@@ -43,7 +43,8 @@ días). La Raspberry la renueva sola.
 ### Renovación automática
 
 - `tv-apps/lg-token.sh`, cada 5 minutos: recoge el código de sesión la primera vez que
-  la tele está encendida. Después no hace nada.
+  la tele está encendida, esté viendo lo que esté viendo. Después no hace nada.
+  Ni esto ni la renovación abren o cambian nada en la pantalla.
 - `scripts/renew-lg-devmode.py`, cada día a las 11:30: renueva una vez por semana en el
   servidor de LG, sin necesidad de que la tele esté encendida. Si falla avisa por ntfy
   (`personal-alerts`) y lo reintenta cada día.
