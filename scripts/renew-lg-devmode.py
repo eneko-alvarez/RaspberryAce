@@ -4,16 +4,20 @@
 Runs once a day from cron. Renews the session every week, tells the phone when a
 renewal fails and reminds three days and one day before the session runs out.
 
-The token is saved by tv-apps/lg-token.sh when the TV is on. LG counts the time on its server and
-the television keeps its own counter, which cannot be read from here. Until somebody
-sees that the TV follows the server (--tv-follows), reminders use the TV's counter as
-if renewals did nothing to it.
+LG counts the time on its server and the television keeps its own counter. The weekly
+renewal only moves the first one. The second one moves when LG's app on the TV asks for
+the extension: tv-apps/lg-session.sh does that when the TV is on, and also saves the
+token used here. Reminders use whichever runs out first.
 
   renew-lg-devmode.py                 daily run
   renew-lg-devmode.py --status        what it knows, without renewing
   renew-lg-devmode.py --force         renew now
   renew-lg-devmode.py --extended      somebody has just pressed Extend on the TV
-  renew-lg-devmode.py --tv-follows    the TV's counter went up after a renewal
+
+For tv-apps/lg-session.sh:
+  --when       may Extend be pressed now? never, boot (just turned on) or any
+  --pressing   it is about to be pressed
+  --pressed    it has been pressed: check with LG that it worked
 """
 import json
 import os
@@ -37,6 +41,9 @@ DAY = 24 * HOUR
 FULL_SESSION = 1000 * HOUR
 RENEW_EVERY = 7 * DAY - HOUR
 REMINDERS = (3, 1)  # days left
+PRESS_AT_BOOT = 20 * DAY  # left on the TV's counter
+PRESS_ANYTIME = 5 * DAY
+PRESS_AGAIN = 20 * HOUR  # never bother twice the same day
 
 
 class RenewError(Exception):
@@ -104,21 +111,20 @@ def load(token):
         # The TV has not been seen on yet: only the reminders work.
         if not state:
             until = time.time() + FULL_SESSION - HOUR
-            state = {'token': '', 'renewedAt': 0, 'serverUntil': until, 'tvUntil': until, 'tvFollows': False,
+            state = {'token': '', 'renewedAt': 0, 'serverUntil': until, 'tvUntil': until,
                      'failing': False, 'reminded': [], 'waitingSince': time.time()}
             save(state)
     elif state.get('token') != token:
         # New session: at this point the server and the TV still show the same time.
         deadline = time.time() + seconds_left(token)
         state = {'token': token, 'renewedAt': 0, 'serverUntil': deadline, 'tvUntil': deadline,
-                 'tvFollows': False, 'failing': False, 'reminded': []}
+                 'failing': False, 'reminded': []}
         save(state)
     return state
 
 
 def remind(state):
-    follows = state['tvFollows']
-    until = state['serverUntil'] if follows else min(state['serverUntil'], state['tvUntil'])
+    until = min(state['serverUntil'], state['tvUntil'])
     left = until - time.time()
     due = [days for days in REMINDERS if left <= days * DAY]
     if left <= 0 or not due or min(due) in state['reminded']:
@@ -130,6 +136,34 @@ def remind(state):
     save(state)
 
 
+def when_to_press(state):
+    left = state['tvUntil'] - time.time()
+    if not state['token'] or time.time() - state.get('pressedAt', 0) < PRESS_AGAIN:
+        return 'never'
+    return 'any' if left < PRESS_ANYTIME else 'boot' if left < PRESS_AT_BOOT else 'never'
+
+
+def check_press(state):
+    """LG's server restarts its count when the TV asks, so the last restart must be this one."""
+    try:
+        left = seconds_left(state['token'])
+        restarted = time.time() + left - FULL_SESSION
+        if restarted < state['pressedAt'] - 30:
+            raise RenewError('la tele no ha pedido la extensión')
+    except RenewError as error:
+        print(f'Extend: {error}')
+        if not state.get('pressFailing'):
+            notify('LG: no he podido pulsar Extend', f'{error}. Lo intentaré otro día. El contador de la tele '
+                   f'llega hasta el {day(state["tvUntil"])}.', 'high')
+            state['pressFailing'] = True
+            save(state)
+        return 1
+    state.update(serverUntil=time.time() + left, tvUntil=time.time() + left, reminded=[], pressFailing=False)
+    save(state)
+    print(f'Extend pulsado en la tele: quedan {left // HOUR} horas')
+    return 0
+
+
 def main(option):
     token_file = FOLDER / 'devmode-token'
     state = load(token_file.read_text().strip() if token_file.exists() else '')
@@ -137,14 +171,20 @@ def main(option):
     if option == '--extended':
         state.update(tvUntil=time.time() + FULL_SESSION - HOUR, reminded=[])
         save(state)
-    elif option == '--tv-follows':
-        state.update(tvFollows=True, reminded=[])
+    elif option == '--when':
+        print(when_to_press(state))
+        return 0
+    elif option == '--pressing':
+        state['pressedAt'] = time.time()
         save(state)
-    if option in ('--status', '--extended', '--tv-follows'):
+        return 0
+    elif option == '--pressed':
+        return check_press(state)
+    if option in ('--status', '--extended'):
         renewed = day(state['renewedAt']) if state['renewedAt'] else 'nunca'
         print(f'Código de la tele: {"guardado" if state["token"] else "pendiente de que se encienda"}\n'
               f'Última renovación: {renewed}\nLG caduca: {day(state["serverUntil"])}\n'
-              f'Tele caduca: {"como LG" if state["tvFollows"] else day(state["tvUntil"]) + " como pronto"}')
+              f'Tele caduca: {day(state["tvUntil"])}')
         return 0
 
     failed = False
@@ -159,8 +199,6 @@ def main(option):
         try:
             left = renew(state['token'])
             state.update(renewedAt=time.time(), serverUntil=time.time() + left)
-            if state['tvFollows']:
-                state['reminded'] = []
             save(state)
             print(f'Renovado: quedan {left // HOUR} horas')
             if state['failing']:
@@ -182,7 +220,7 @@ def main(option):
 
 if __name__ == '__main__':
     choice = sys.argv[1] if len(sys.argv) > 1 else ''
-    if choice not in ('', '--status', '--force', '--extended', '--tv-follows'):
+    if choice not in ('', '--status', '--force', '--extended', '--when', '--pressing', '--pressed'):
         sys.exit(__doc__)
     try:
         sys.exit(main(choice))

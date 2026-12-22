@@ -87,13 +87,24 @@ class Test(unittest.TestCase):
             self.run_script()
             self.assertEqual(len(self.sent()), messages, days)
 
-    def test_the_tv_counter_stops_mattering_once_it_follows(self):
+    def test_extend_is_pressed_at_boot_then_anytime_and_once_a_day(self):
         self.run_script()
-        self.change(tvUntil=time.time() + DAY)
-        self.run_script('--tv-follows')
+        for days, answer in ((21, 'never'), (19, 'boot'), (4, 'any'), (-1, 'any')):
+            self.change(tvUntil=time.time() + days * DAY)
+            self.assertEqual(self.run_script('--when').stdout.strip(), answer)
+        self.run_script('--pressing')
+        self.assertEqual(self.run_script('--when').stdout.strip(), 'never')
+
+    def test_extend_only_counts_if_lg_saw_it(self):
         self.run_script()
-        self.assertEqual(self.sent(), [])
-        self.change(serverUntil=time.time() + 2 * DAY)
+        self.change(tvUntil=time.time() + 2 * DAY)
+        self.run_script('--pressing')
+        self.left = 980 * HOUR
+        self.assertEqual(self.run_script('--pressed').returncode, 1)
+        self.run_script('--pressed')
+        self.assertEqual(len(self.sent()), 1)
+        self.left = 1000 * HOUR
+        self.assertEqual(self.run_script('--pressed').returncode, 0)
         self.run_script()
         self.assertEqual(len(self.sent()), 1)
 

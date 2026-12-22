@@ -42,22 +42,22 @@ días). La Raspberry la renueva sola.
 
 ### Renovación automática
 
-- `tv-apps/lg-token.sh`, cada 5 minutos: recoge el código de sesión la primera vez que
-  la tele está encendida, esté viendo lo que esté viendo. Después no hace nada.
-  Ni esto ni la renovación abren o cambian nada en la pantalla.
-- `scripts/renew-lg-devmode.py`, cada día a las 11:30: renueva una vez por semana en el
-  servidor de LG, sin necesidad de que la tele esté encendida. Si falla avisa por ntfy
-  (`personal-alerts`) y lo reintenta cada día.
-- Recordatorio 3 días y 1 día antes de que caduque.
+Hay dos contadores: el del servidor de LG y el de la propia tele, que no se entera de
+las renovaciones del primero (comprobado en una webOS 4.10). Se renuevan los dos:
 
-La tele lleva su propio contador, que no se puede leer desde fuera, y en algunos
-modelos no se entera de la renovación. Por eso los recordatorios se fían de él, no del
-de LG, hasta comprobarlo: tras una renovación, apagar y encender la tele y mirar el
-contador en Developer Mode.
+- `tv-apps/lg-session.sh`, cada minuto: cada tres semanas pulsa **Extend** en la app
+  Developer Mode de la tele, justo al encenderla. Se ve unos segundos y después se abre
+  AceStream. Si quedan menos de 5 días lo hace en cuanto la tele esté encendida, aunque
+  se esté viendo algo. También recoge el código de sesión la primera vez, sin mostrar nada.
+- `scripts/renew-lg-devmode.py`, cada día a las 11:30: renueva una vez por semana en el
+  servidor de LG, sin necesitar la tele.
+
+Si algo falla avisa por ntfy (`personal-alerts`) y lo reintenta cada día. Además hay un
+recordatorio 3 días y 1 día antes de que caduque cualquiera de los dos.
 
 ```sh
 scripts/renew-lg-devmode.py --status       # qué sabe
-scripts/renew-lg-devmode.py --tv-follows   # el contador de la tele subió solo
+tv-apps/lg-session.sh --now                # pulsar Extend ahora
 scripts/renew-lg-devmode.py --extended     # se ha pulsado Extend en la tele
 journalctl -t lg-devmode                   # registro
 python3 scripts/renew_lg_devmode_test.py   # pruebas

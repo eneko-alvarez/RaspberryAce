@@ -21,4 +21,4 @@ IN
 # From here on scripts/renew-lg-devmode.py keeps the session alive.
 ip neigh show "$1" | grep -oiE '([0-9a-f]{2}:){5}[0-9a-f]{2}' | head -1 > "$local/tv-signing/tv-mac"
 rm -f "$local/tv-signing/devmode-token"
-"$here/lg-token.sh"
+"$here/lg-session.sh"
