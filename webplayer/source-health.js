@@ -120,6 +120,8 @@ function createSourceHealth(file, now = Date.now) {
     },
     // Failed a moment ago and usually does.
     isHopeless(source, ms) { return this.failedWithin(source.id, ms) && expected(source) < 0.5; },
+    // Works more often than not, going by its own history or that of its list.
+    isPromising: source => expected(source) > 0.5,
     isDemoted: id => isDemoted(records.get(id)),
     rank(sources, { hevc = false } = {}) {
       return sources

@@ -8,7 +8,7 @@ const { createTuner } = require('./tuner');
 const { createSourceHealth } = require('./source-health');
 const { createSignalScan } = require('./signal-scan');
 
-const timing = { patience: 120, max: 240, grace: 40, tick: 10, busyRetry: 20 };
+const timing = { patience: 120, max: 240, grace: 40, tick: 10, busyRetry: 20, reopenPause: 10 };
 
 // behaviour: { sourceId: [msUntilReady, height, codec] | 'silent' | 'dead' | ['busy', then] }
 function setup(t, behaviour, options = {}) {
@@ -29,7 +29,7 @@ function setup(t, behaviour, options = {}) {
       log.handlers[source.id] = handlers;
       let plan = behaviour[source.id];
       const [once, then] = Array.isArray(plan) ? plan : [];
-      if (['busy', 'unresolved'].includes(once)) { behaviour[source.id] = then; plan = once; }
+      if (['busy', 'unresolved', 'silent'].includes(once)) { behaviour[source.id] = then; plan = once; }
       const timer = plan === 'silent' ? null : setTimeout(() => {
         if (['dead', 'busy', 'unresolved'].includes(plan)) { log.open.delete(name); handlers.onFail(plan); }
         else handlers.onReady({ height: plan[1] || 1080, codec: plan[2] || 'h264', startMs: plan[0] });
@@ -117,6 +117,18 @@ test('a link whose metadata was not ready gets a second chance, only one', async
   assert.equal(health.state('a'), 'ok');
   assert.equal((await finished(tuner, tuner.tune({ channel: channel('dos', 'b'), clientId: 'tv' }).id)).status, 'failed');
   assert.deepEqual(log.started, ['a', 'a', 'b', 'b']);
+});
+
+test('a stuck link is reopened if it usually works, and only then', async t => {
+  const { tuner, health, log } = setup(t, { a: ['silent', [10]], b: ['silent', [10]] });
+  health.ok({ id: 'x', provider: 'LIVE' });
+  health.fail({ id: 'y', provider: 'DEAD' });
+  const live = channel('uno', { id: 'a', provider: 'LIVE', height: 1080 });
+  assert.equal((await finished(tuner, tuner.tune({ channel: live, clientId: 'tv' }).id)).sourceId, 'a');
+  assert.equal(health.state('a'), 'ok');
+  const dead = channel('dos', { id: 'b', provider: 'DEAD', height: 1080 });
+  assert.equal((await finished(tuner, tuner.tune({ channel: dead, clientId: 'tv' }).id)).status, 'failed');
+  assert.deepEqual(log.started, ['a', 'a', 'b']);
 });
 
 test('switching keeps the current picture until another link is ready', async t => {

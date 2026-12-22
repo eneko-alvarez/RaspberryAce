@@ -2,6 +2,8 @@ const RACE_WIDTH = 4;
 // Links that work show video in about five seconds. After PATIENCE a silent link
 // gives its slot to the next one; if nobody is waiting it may go on up to MAX.
 const PATIENCE_MS = 9000;
+// The engine sometimes opens a good link and gets stuck; opening it again helps.
+const REOPEN_PAUSE_MS = 600;
 const MAX_WAIT_MS = 25000;
 // A better picture that is about to arrive is worth this short wait.
 const QUALITY_GRACE_MS = 1500;
@@ -18,7 +20,7 @@ const BROWSER_CODECS = new Set(['h264']);
 // winning stream alive while somebody watches it.
 function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, timing = {}, onTuned = () => {}, onActivity = () => {} }) {
   const time = {
-    patience: PATIENCE_MS, max: MAX_WAIT_MS, grace: QUALITY_GRACE_MS, rejectedGrace: REJECTED_GRACE_MS, switchLimit: SWITCH_LIMIT_MS,
+    patience: PATIENCE_MS, max: MAX_WAIT_MS, reopenPause: REOPEN_PAUSE_MS, grace: QUALITY_GRACE_MS, rejectedGrace: REJECTED_GRACE_MS, switchLimit: SWITCH_LIMIT_MS,
     tick: 250, busyRetry: 1500, ...timing
   };
   const streams = new Map(); // token -> playing stream
@@ -37,6 +39,7 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
     const running = new Map();
     const pending = groups.map(group => [...group]);
     const retries = new Map();
+    const reopened = new Set();
     let finished = false;
     let graceTimer = null;
     let notBefore = 0;
@@ -110,7 +113,8 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
             retries.set(source.id, 1);
             states.set(source.id, 'waiting');
             pending[0].unshift(source);
-            return pump();
+            notBefore = Date.now() + time.reopenPause;
+            return;
           }
           if (reason !== 'busy') blame(source);
           states.set(source.id, 'failed');
@@ -141,11 +145,20 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
       const waiting = pending.some(group => group.length);
       for (const attempt of [...running.values()]) {
         const age = Date.now() - attempt.startedAt;
-        if (attempt.info || age < (waiting ? time.patience : time.max)) continue;
+        const { source } = attempt;
+        const reopen = !reopened.has(source.id) && health.isPromising(source);
+        if (attempt.info || age < (waiting || reopen ? time.patience : time.max)) continue;
         end(attempt);
         attempt.stream.stop();
-        blame(attempt.source);
-        states.set(attempt.source.id, 'failed');
+        if (reopen) {
+          reopened.add(source.id);
+          states.set(source.id, 'waiting');
+          pending[pending.length - 1].push(source);
+          notBefore = Date.now() + time.reopenPause;
+          continue;
+        }
+        blame(source);
+        states.set(source.id, 'failed');
       }
       pump();
     }, time.tick);
