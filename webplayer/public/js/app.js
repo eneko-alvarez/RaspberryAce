@@ -277,6 +277,7 @@ function onPlayerChange() {
     navigator.mediaSession.metadata = new MediaMetadata({ title: channel.name, artist: 'AceStream TV' });
   }
   if (!$('sources').hidden) renderSources();
+  renderAudio();
 }
 
 function updateNow() {
@@ -289,7 +290,7 @@ function updateNow() {
   const favorite = isFavorite(channel.id);
   $('now-favorite').setAttribute('aria-pressed', favorite);
   $('now-favorite').title = favorite ? 'Quitar de favoritos' : 'Añadir a favoritos';
-  for (const button of document.querySelectorAll('[data-action="switch"]')) button.disabled = player.switching;
+  for (const button of document.querySelectorAll('[data-action="switch"]')) button.disabled = player.switching || Boolean(player.recovering);
 }
 
 /* ── Choosing a link by hand ── */
@@ -351,6 +352,12 @@ const actions = {
   back: seekBack,
   switch: () => switchSource(),
   mute: toggleMute,
+  audio: () => {
+    const open = $('audio-menu').hidden;
+    $('audio-menu').hidden = !open;
+    $('audio-btn').setAttribute('aria-expanded', open);
+    showControls();
+  },
   fullscreen: toggleFullscreen,
   guide: () => {
     if (tvEl.classList.toggle('guide-open')) document.querySelector('#guide-list .playing')?.scrollIntoView({ block: 'center' });
@@ -359,6 +366,7 @@ const actions = {
 };
 
 document.addEventListener('click', event => {
+  if (!event.target.closest('#audio-menu, #audio-btn')) closeAudioMenu();
   const target = selector => event.target.closest(selector);
   let element;
   if ((element = target('[data-action]'))) actions[element.dataset.action]();
@@ -370,6 +378,7 @@ document.addEventListener('click', event => {
   else if (target('[data-custom]')) playCustomId();
   else if (target('[data-reload]')) loadGuide();
   else if ((element = target('[data-source]'))) { if (element.dataset.source !== player.sourceId) switchSource(element.dataset.source); }
+  else if ((element = target('[data-audio]'))) { closeAudioMenu(); selectAudio(Number(element.dataset.audio)); }
   else if (target('[data-show-down]')) { hideDown = false; $('hide-down').checked = false; prefs.write('hide-down', false); renderGuide(); }
 });
 
@@ -417,9 +426,11 @@ document.addEventListener('keydown', event => {
     PageUp: actions.previous, PageDown: actions.next,
     ...(!inList && { ArrowUp: actions.previous, ArrowDown: actions.next, ArrowLeft: actions.back, ArrowRight: actions.live }),
     f: actions.fullscreen, m: actions.mute, s: actions.switch,
+    a: () => { if (player.audioTracks.length > 1) selectAudio((player.audio + 1) % player.audioTracks.length); },
     g: () => { if (document.fullscreenElement) actions.guide(); },
     Escape: () => {
-      if (tvEl.classList.contains('guide-open')) tvEl.classList.remove('guide-open');
+      if (!$('audio-menu').hidden) closeAudioMenu();
+      else if (tvEl.classList.contains('guide-open')) tvEl.classList.remove('guide-open');
       else if (!$('sources').hidden) closeSources();
       else if (!document.fullscreenElement) closePlayer();
     }

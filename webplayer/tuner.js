@@ -41,6 +41,9 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
     let graceTimer = null;
     let notBefore = 0;
 
+    // Another audio track of a link that works says nothing about the link.
+    const blame = source => { if (!source.audio) health.fail(source); };
+
     function end(attempt) {
       if (running.delete(attempt.source.id)) attemptsRunning--;
     }
@@ -103,7 +106,7 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
             notBefore = Date.now() + time.busyRetry;
             return;
           }
-          if (reason !== 'busy') health.fail(source);
+          if (reason !== 'busy') blame(source);
           states.set(source.id, 'failed');
           pump();
         },
@@ -111,7 +114,7 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
           if (finished) { attempt.onEnd?.(); return; }
           if (!running.has(source.id)) return;
           end(attempt);
-          health.fail(source);
+          blame(source);
           states.set(source.id, 'failed');
           pump();
         }
@@ -135,7 +138,7 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
         if (attempt.info || age < (waiting ? time.patience : time.max)) continue;
         end(attempt);
         attempt.stream.stop();
-        health.fail(attempt.source);
+        blame(attempt.source);
         states.set(attempt.source.id, 'failed');
       }
       pump();
@@ -189,6 +192,8 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
       ...(playing && {
         sourceId: playing.source.id,
         height: playing.info.height,
+        audioTracks: playing.info.audio || [],
+        audio: playing.source.audio || 0,
         url: `/live/${tune.token}/index.m3u8?client=${encodeURIComponent(tune.clientId)}`
       })
     };
@@ -203,23 +208,29 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
     onTuned(tune.channelId);
   }
 
-  // reason: 'zap' (new channel), 'stalled' (picture lost) or 'switch' (viewer wants
-  // another link; the current one keeps playing until the new one is ready).
-  function tune({ channel, clientId, reason = 'zap', from = null, sourceId = null, hevc = false }) {
+  // reason: 'zap' (new channel), 'switch' (the viewer wants another link), 'stalled'
+  // (the picture froze), 'lost' (it froze and waiting was no use) or 'audio' (another
+  // track of the same link). Except for 'zap' and 'lost', the current stream stays open
+  // until the new one is ready, so a frozen one may still come back.
+  function tune({ channel, clientId, reason = 'zap', from = null, sourceId = null, audio = 0, hevc = false }) {
     for (const [id, other] of tunes) if (other.clientId === clientId) cancel(id);
     const current = channel.sources.find(source => source.id === from);
-    if (current && reason === 'stalled') health.fail(current);
     if (current && reason === 'switch') health.demote(from);
-    if (reason !== 'switch') release(clientId);
+    const isRecovery = reason === 'stalled' || reason === 'lost';
+    // Other viewers may keep the frozen stream open: it must not be offered again.
+    const frozen = new Set(isRecovery ? [...streams.keys()].filter(token => streams.get(token).viewers.has(clientId)) : []);
+    if (reason === 'zap' || reason === 'lost') release(clientId);
 
-    const chosen = sourceId ? channel.sources.filter(source => source.id === sourceId) : health.rank(channel.sources, { hevc });
+    const chosen = sourceId ? channel.sources.filter(source => source.id === sourceId).map(source => (audio ? { ...source, audio } : source)) : health.rank(channel.sources, { hevc });
     // Links that just failed the viewer are only used if nothing else works.
     const isLastResort = source => !sourceId && reason !== 'zap'
-      && (source.id === from || health.isDemoted(source.id) || health.failedWithin(source.id, JUST_FAILED_MS));
+      && (source.id === from || health.isDemoted(source.id) || health.isHopeless(source, JUST_FAILED_MS));
     const first = chosen.filter(source => !isLastResort(source));
     const last = chosen.filter(isLastResort);
+    // The link that is still open cannot be opened twice.
+    const onScreen = [...streams].find(([, playing]) => playing.source.id === from && playing.viewers.has(clientId));
     // Most cuts are brief: reopen the link that was playing alongside the best others.
-    if (reason === 'stalled' && current && !sourceId) {
+    if (isRecovery && current && !sourceId && !onScreen) {
       last.splice(last.indexOf(current), 1);
       first.splice(raceWidth - 1, 0, current);
     }
@@ -232,15 +243,14 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
 
     // Somebody is already watching this channel: share the stream.
     const allowed = new Set(first.map(source => source.id));
-    const shared = [...streams].find(([, playing]) => allowed.has(playing.source.id) && (playing.info.codec !== 'hevc' || hevc));
+    const shared = [...streams].find(([token, playing]) => !frozen.has(token) && allowed.has(playing.source.id)
+      && (playing.source.audio || 0) === audio && (playing.info.codec !== 'hevc' || hevc));
     if (shared) {
       complete(entry, shared[0]);
       return describe(entry);
     }
 
     onActivity();
-    // The link that is still on screen cannot be opened twice.
-    const onScreen = [...streams].find(([, playing]) => playing.source.id === from && playing.viewers.has(clientId));
     const fallback = onScreen ? last.filter(source => source.id !== from) : last;
     entry.race = race(first.length ? [first, fallback] : [fallback], {
       hevc,
@@ -253,6 +263,8 @@ function createTuner({ health, startStream, slots = 5, raceWidth = RACE_WIDTH, t
           else { entry.status = 'failed'; release(clientId); }
           return;
         }
+        // Only now is it certain that the old link did not come back in time.
+        if (current && isRecovery && winner.source.id !== from) health.fail(current);
         const token = winner.stream.token;
         streams.set(token, { source: winner.source, stream: winner.stream, info: winner.info, viewers: new Map(), channelId: channel.id });
         winner.onEnd = () => { streams.delete(token); };

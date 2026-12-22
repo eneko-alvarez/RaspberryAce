@@ -2,7 +2,10 @@
 // server (/api/tune); here we play it, watch it, and ask for another if it dies.
 const CONTROLS_HIDE_MS = 2500;
 const OSD_MS = 3500;
-const STALL_MS = 8000;
+// Frozen for this long: look for another link while waiting for this one.
+const STALL_MS = 5000;
+// Frozen for this long and nothing else found: close the link and open it again.
+const LOST_MS = 15000;
 const START_TIMEOUT_MS = 9000;
 
 const video = $('video');
@@ -19,6 +22,12 @@ const player = {
   switching: false,
   failed: false,
   recoveries: [],
+  recovering: null, // { time, since, waiting, told } while the picture is frozen
+  fatal: false, // hls.js gave up on the current stream
+  audioTracks: [],
+  audio: 0,
+  language: null, // audio language chosen for this channel
+  tuneId: null,
   lastTime: 0,
   lastProgressAt: 0,
   startedAt: 0,
@@ -36,6 +45,7 @@ function playChannel(channel) {
   player.sourceId = null;
   player.recoveries = [];
   player.switching = false;
+  player.language = null;
   detachStream();
   showTuning(channel);
   onPlayerChange();
@@ -54,31 +64,41 @@ function closePlayer() {
   onPlayerChange();
 }
 
-async function requestStream({ reason, sourceId = null }) {
+async function requestStream({ reason, sourceId = null, audio = 0 }) {
   const search = ++player.search;
   const channel = player.channel;
   const isCurrent = () => search === player.search;
+  const keepsPicture = ['switch', 'audio'].includes(reason);
+  const isRecovery = ['stalled', 'lost'].includes(reason);
   try {
     let result = await api('/api/tune', {
-      channelId: channel.id, clientId, reason, from: player.sourceId, sourceId, hevc: supportsHevc
+      channelId: channel.id, clientId, reason, from: player.sourceId, sourceId, audio, hevc: supportsHevc
     });
     while (result.status === 'searching') {
       if (!isCurrent()) return;
-      if (reason !== 'switch') updateTuning(result.sources);
+      player.tuneId = result.id;
+      if (!keepsPicture) updateTuning(result.sources);
       await new Promise(resolve => setTimeout(resolve, 350));
       if (!isCurrent()) return;
       result = await api(`/api/tune/${result.id}`);
     }
     if (!isCurrent()) return;
-    if (reason === 'switch') finishSwitch(result, sourceId);
+    if (keepsPicture) finishSwitch(result, reason, sourceId);
+    else if (isRecovery) finishRecovery(result, reason);
     else if (result.status === 'ready') attachStream(result);
     else showNoSignal(channel, result.sources.length);
   } catch (error) {
     if (!isCurrent()) return;
     player.switching = false;
+    // The network of this device failed, not the channel.
+    if (!error.status && player.recovering && Date.now() - player.recovering.since < 40000) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      if (isCurrent()) requestStream({ reason });
+      return;
+    }
     // The search expired on the server (for example, after the device slept).
-    if (error.status === 404 && reason !== 'switch' && registerRecovery()) requestStream({ reason: 'zap' });
-    else if (reason === 'switch' && player.started) toast(error.message);
+    if (error.status === 404 && !keepsPicture && registerRecovery()) requestStream({ reason: 'zap' });
+    else if (keepsPicture && player.started) toast(error.message);
     else showNoSignal(channel, 0, error.message);
   } finally {
     if (isCurrent()) onPlayerChange();
@@ -87,8 +107,9 @@ async function requestStream({ reason, sourceId = null }) {
 
 function switchSource(sourceId = null) {
   if (!player.channel) return;
-  if (!player.started) {
+  if (!player.started || player.recovering) {
     // Nothing on screen to preserve: search again from scratch.
+    detachStream();
     showTuning(player.channel);
     requestStream({ reason: 'zap', sourceId });
     return;
@@ -100,15 +121,25 @@ function switchSource(sourceId = null) {
   requestStream({ reason: 'switch', sourceId });
 }
 
-function finishSwitch(result, sourceId) {
+// Another audio track of the same link.
+function selectAudio(audio) {
+  if (!player.started || player.switching || player.recovering || audio === player.audio) return;
+  player.language = player.audioTracks[audio].language;
+  player.switching = true;
+  toast('Cambiando el audio…', true);
+  onPlayerChange();
+  requestStream({ reason: 'audio', sourceId: player.sourceId, audio });
+}
+
+function finishSwitch(result, reason, sourceId) {
   player.switching = false;
   if (result.status !== 'ready') { showNoSignal(player.channel, result.sources.length); return; }
   if (result.url === player.url) {
-    toast(sourceId ? 'Esa fuente no emite; sigues en la de antes' : 'Ninguna otra fuente emite ahora');
+    toast(reason === 'audio' ? 'No se ha podido cambiar el audio' : sourceId ? 'Esa fuente no emite; sigues en la de antes' : 'Ninguna otra fuente emite ahora');
     return;
   }
   attachStream(result);
-  toast(`Fuente cambiada, ${qualityLabel(result.height)}`);
+  toast(reason === 'audio' ? `Audio: ${audioLabels()[result.audio]}` : `Fuente cambiada, ${qualityLabel(result.height)}`);
 }
 
 // At most a few automatic attempts per minute, so a dead channel ends in a message.
@@ -119,22 +150,69 @@ function registerRecovery() {
   return player.recoveries.length <= 4;
 }
 
+// The picture has frozen. Many cuts mend themselves in seconds, so the link stays
+// open with its last frame on screen while the server looks for another: whichever
+// comes first wins.
 function recover(cause) {
-  if (!player.channel || player.failed || !player.url) return;
+  if (!player.channel || player.failed || !player.url || player.recovering) return;
   console.warn('Stream lost:', cause);
   const { channel } = player;
-  detachStream();
   if (!registerRecovery()) { showNoSignal(channel, channel.sources); return; }
-  showTuning(channel, 'Se ha cortado. Buscando otra fuente…');
+  player.recovering = { time: video.currentTime, since: Date.now(), waiting: false, told: false };
   player.switching = false;
+  if (!player.started) showTuning(channel, 'Esa fuente no arranca. Buscando otra…');
+  onPlayerChange();
   requestStream({ reason: 'stalled' });
+}
+
+function finishRecovery(result, reason) {
+  if (result.status === 'ready' && (result.url !== player.url || player.fatal)) {
+    const changed = result.sourceId !== player.sourceId;
+    attachStream(result);
+    toast(changed ? `Fuente cambiada, ${qualityLabel(result.height)}` : 'Ha vuelto la señal');
+  } else if (reason === 'stalled') {
+    player.recovering.waiting = true; // nothing else has signal: see watchPicture()
+  } else {
+    showNoSignal(player.channel, result.sources.length);
+  }
+}
+
+// Runs every second: notices frozen pictures and those that come back.
+function watchPicture() {
+  const now = Date.now();
+  if (video.currentTime !== player.lastTime) {
+    player.lastTime = video.currentTime;
+    player.lastProgressAt = now;
+  }
+  const frozen = now - player.lastProgressAt;
+  const { recovering } = player;
+  if (!recovering) {
+    // While switching, the new link is already on its way.
+    if (frozen > (player.started ? STALL_MS : START_TIMEOUT_MS) && !player.switching) recover('stalled');
+  } else if (!player.fatal && video.currentTime > recovering.time + 1) {
+    player.search++;
+    if (player.tuneId) api(`/api/tune/${player.tuneId}/cancel`, {}).catch(() => {});
+    player.recovering = null;
+    player.recoveries.pop();
+    if (recovering.told) toast('Ha vuelto la señal');
+    onPlayerChange();
+  } else {
+    if (player.started && !recovering.told && frozen > 1500) {
+      recovering.told = true;
+      toast('Se ha cortado. Esperando señal o buscando otra fuente…', true);
+    }
+    if (recovering.waiting && frozen > LOST_MS) {
+      recovering.waiting = false;
+      requestStream({ reason: 'lost' });
+    }
+  }
 }
 
 /* ── Playback ── */
 
-function attachStream({ url, sourceId, height }) {
+function attachStream({ url, sourceId, height, audioTracks = [], audio = 0 }) {
   detachStream();
-  Object.assign(player, { url, sourceId, height, started: false, startedAt: Date.now(), lastProgressAt: Date.now(), lastTime: 0 });
+  Object.assign(player, { url, sourceId, height, audioTracks, audio, started: false, startedAt: Date.now(), lastProgressAt: Date.now(), lastTime: 0 });
   if (window.Hls?.isSupported()) {
     const hls = new Hls({
       // Ten seconds behind the broadcast: enough to ride out P2P hiccups.
@@ -153,6 +231,7 @@ function attachStream({ url, sourceId, height }) {
         hls.recoverMediaError();
         return;
       }
+      player.fatal = true;
       recover(data.details);
     });
     hls.loadSource(url);
@@ -165,7 +244,7 @@ function attachStream({ url, sourceId, height }) {
 
 function detachStream() {
   player.hls?.destroy();
-  Object.assign(player, { hls: null, url: null, height: null, started: false, failed: false });
+  Object.assign(player, { hls: null, url: null, height: null, started: false, failed: false, fatal: false, recovering: null, audioTracks: [], audio: 0 });
   $('no-signal').hidden = true;
   screenEl.classList.remove('started');
   video.removeAttribute('src');
@@ -190,21 +269,21 @@ video.addEventListener('playing', () => {
   showOsd(player.channel.number, player.channel.name);
   showControls();
   onPlayerChange();
+  // Keep the chosen language when the link changes.
+  const preferred = player.audioTracks.findIndex(track => track.language && track.language === player.language);
+  if (preferred >= 0) selectAudio(preferred);
 });
 video.addEventListener('ended', () => recover('ended'));
-video.addEventListener('error', () => { if (!player.hls && player.url) recover(video.error?.message); });
+video.addEventListener('error', () => {
+  if (player.hls || !player.url) return;
+  player.fatal = true;
+  recover(video.error?.message);
+});
 video.addEventListener('pause', () => { if (player.url && !video.ended) startPlayback(); });
 
 setInterval(() => {
   if (!player.url || player.failed) return;
-  const now = Date.now();
-  if (video.currentTime !== player.lastTime) {
-    player.lastTime = video.currentTime;
-    player.lastProgressAt = now;
-  }
-  const limit = player.started ? STALL_MS : START_TIMEOUT_MS;
-  // While switching, the new link is already on its way.
-  if (now - player.lastProgressAt > limit && !player.switching) recover('stalled');
+  watchPicture();
   updateLive();
 }, 1000);
 
@@ -241,6 +320,37 @@ function qualityLabel(height) {
   return height >= 2160 ? '4K' : height >= 1080 ? 'Full HD' : height >= 720 ? 'HD' : 'SD';
 }
 
+function audioLabels() {
+  const names = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'none' });
+  const seen = {};
+  return player.audioTracks.map(({ index, language }) => {
+    let name = null;
+    if (/^q[a-t][a-z]$/.test(language || '')) name = 'Versión original';
+    else if (language && !['und', 'mul', 'mis', 'zxx'].includes(language)) {
+      try { name = names.of(language); } catch { /* not a language code */ }
+    }
+    if (!name) return `Pista ${index + 1}`;
+    name = name[0].toUpperCase() + name.slice(1);
+    seen[name] = (seen[name] || 0) + 1;
+    return seen[name] > 1 ? `${name} (${seen[name]})` : name;
+  });
+}
+
+function closeAudioMenu() {
+  $('audio-menu').hidden = true;
+  $('audio-btn').setAttribute('aria-expanded', 'false');
+}
+
+// The button only exists when there is something to choose.
+function renderAudio() {
+  const several = player.audioTracks.length > 1;
+  $('audio-btn').hidden = !several;
+  $('audio-btn').disabled = player.switching || Boolean(player.recovering);
+  if (!several || !player.started) closeAudioMenu();
+  $('audio-menu').innerHTML = several ? audioLabels().map((label, index) =>
+    `<button type="button" data-audio="${index}" aria-pressed="${index === player.audio}">${escHtml(label)}</button>`).join('') : '';
+}
+
 function showTuning(channel, message) {
   $('no-signal').hidden = true;
   $('tuning').hidden = false;
@@ -267,6 +377,7 @@ function showNoSignal(channel, tried, message) {
   detachStream();
   player.failed = true;
   $('osd').classList.remove('visible');
+  $('toast').classList.remove('visible');
   $('tuning').hidden = true;
   $('no-signal').hidden = false;
   $('no-signal-title').textContent = `${channel.name} no emite ahora`;
@@ -301,7 +412,7 @@ function showControls() {
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
     // Controls and mouse pointer disappear together, also in full screen.
-    if (player.started && !screenEl.querySelector('#controls :focus-visible')) screenEl.classList.add('idle');
+    if (player.started && $('audio-menu').hidden && !screenEl.querySelector('#controls :focus-visible')) screenEl.classList.add('idle');
   }, CONTROLS_HIDE_MS);
 }
 

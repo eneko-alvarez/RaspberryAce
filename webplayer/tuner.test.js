@@ -162,9 +162,66 @@ test('after a cut, the link that was playing goes before those known to be dead'
   await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
   for (const id of ['b', 'c', 'd', 'e', 'f']) health.fail({ id });
   log.started.length = 0;
-  const result = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv', reason: 'stalled', from: 'a' }).id);
+  const result = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv', reason: 'lost', from: 'a' }).id);
   assert.equal(result.sourceId, 'a');
   assert.equal(log.started[0], 'a');
+});
+
+test('a frozen link stays open while another is found, and is only blamed if replaced', async t => {
+  const { tuner, health, log } = setup(t, { a: [5], b: [60] });
+  const uno = channel('uno', 'a', 'b');
+  const first = await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
+  const token = first.url.split('/')[2];
+  const search = tuner.tune({ channel: uno, clientId: 'tv', reason: 'stalled', from: 'a' });
+  await sleep(20);
+  assert.ok(tuner.touch(token, 'tv'));
+  // The picture came back: the search stops and nothing changes.
+  tuner.cancel(search.id);
+  assert.deepEqual([...log.open], [token]);
+  assert.equal(health.state('a'), 'ok');
+  const result = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv', reason: 'stalled', from: 'a' }).id);
+  assert.equal(result.sourceId, 'b');
+  assert.equal(tuner.touch(token, 'tv'), null);
+  assert.equal(health.state('a'), 'down');
+});
+
+test('two viewers of a frozen link both move to the reopened one', async t => {
+  const { tuner, log } = setup(t, { a: [5] });
+  const uno = channel('uno', 'a');
+  const first = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv' }).id);
+  tuner.tune({ channel: uno, clientId: 'movil' });
+  const tv = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv', reason: 'lost', from: 'a' }).id);
+  assert.equal(tv.status, 'ready');
+  assert.notEqual(tv.url, first.url);
+  const movil = await finished(tuner, tuner.tune({ channel: uno, clientId: 'movil', reason: 'lost', from: 'a' }).id);
+  assert.equal(movil.url.split('?')[0], tv.url.split('?')[0]);
+  assert.equal(log.open.size, 1);
+});
+
+test('a stream that ended is reopened along with the others', async t => {
+  const { tuner, log } = setup(t, { a: [5], b: 'dead' });
+  const uno = channel('uno', 'a', 'b');
+  await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
+  log.open.clear();
+  log.handlers.a.onEnd();
+  const result = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv', reason: 'stalled', from: 'a' }).id);
+  assert.equal(result.sourceId, 'a');
+});
+
+test('another audio track replaces the stream without interrupting or blaming the link', async t => {
+  const { tuner, health, log } = setup(t, { a: [5] });
+  const uno = channel('uno', 'a');
+  const first = await finished(tuner, tuner.tune({ channel: uno, clientId: 'tv' }).id);
+  assert.equal(first.audio, 0);
+  const change = tuner.tune({ channel: uno, clientId: 'tv', reason: 'audio', from: 'a', sourceId: 'a', audio: 1 });
+  assert.equal(log.open.size, 1);
+  const second = await finished(tuner, change.id);
+  assert.equal(second.audio, 1);
+  assert.notEqual(second.url, first.url);
+  assert.equal(log.open.size, 1);
+  // Someone else who opens the channel gets the main track, not this one.
+  assert.equal((await finished(tuner, tuner.tune({ channel: uno, clientId: 'movil' }).id)).audio, 0);
+  assert.equal(health.state('a'), 'ok');
 });
 
 test('a lost picture moves to another link, and back if it is the only one', async t => {
@@ -258,4 +315,33 @@ test('links from a list that usually works are tried first', t => {
   }
   const order = health.rank([{ id: 'x', provider: 'DEAD', height: 1080 }, { id: 'y', provider: null }, { id: 'z', provider: 'LIVE' }]);
   assert.deepEqual(order.map(source => source.id), ['z', 'y', 'x']);
+});
+
+test('one failure does not sink a link that nearly always works, a lasting change does', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-health-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let time = Date.UTC(2026, 0, 1);
+  const health = createSourceHealth(path.join(dir, 'health.json'), () => time);
+  const later = minutes => { time += minutes * 60000; };
+  const good = { id: 'good', provider: 'X' };
+  const bad = { id: 'bad', provider: 'X' };
+  const fresh = { id: 'fresh', provider: 'X' };
+  const order = () => health.rank([bad, fresh, good]).map(source => source.id);
+  for (let i = 0; i < 12; i++) { health.ok(good); health.fail(bad); later(60); }
+  health.fail(good);
+  assert.deepEqual(order(), ['good', 'fresh', 'bad']);
+  assert.equal(health.isHopeless(good, 3600000), false);
+  assert.equal(health.isHopeless(bad, 24 * 3600000), true);
+  // Months later they swap: a few results are enough to notice.
+  for (let i = 0; i < 8; i++) { health.fail(good); health.ok(bad); later(60); }
+  assert.deepEqual(order(), ['bad', 'fresh', 'good']);
+});
+
+test('history saved before the tally existed is still used', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ace-health-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'health.json');
+  const at = Date.now() - 60000;
+  fs.writeFileSync(file, JSON.stringify({ providers: {}, links: { a: { failAt: at, failsInARow: 4 }, b: { okAt: at, failsInARow: 0 } } }));
+  assert.deepEqual(createSourceHealth(file).rank([{ id: 'a' }, { id: 'c' }, { id: 'b' }]).map(source => source.id), ['b', 'c', 'a']);
 });

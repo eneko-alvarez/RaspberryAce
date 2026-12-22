@@ -4,6 +4,13 @@ const path = require('path');
 
 let generation = 0;
 
+// Audio tracks as ffmpeg announces them: "Stream #0:1[0x101](spa): Audio: aac, ..."
+function parseAudioTracks(log) {
+  const input = log.split(/^(?:Output #0|Stream mapping:)/m)[0];
+  return [...input.matchAll(/^\s*Stream #0:\d+(?:\[\w+\])?(?:\((\w+)\))?: Audio: /gm)]
+    .map((match, index) => ({ index, language: match[1] || null }));
+}
+
 function probeSegment(file) {
   return new Promise((resolve, reject) => {
     execFile('ffprobe', [
@@ -18,7 +25,7 @@ function probeSegment(file) {
 
 // Repackages one source as HLS. Calls onReady once a real video segment exists,
 // or onFail('dead' | 'busy') once if that never happens. onEnd fires when a
-// stream that was already playing dies on its own.
+// stream that was already playing dies on its own. `source.audio` picks the track.
 function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) {
   // Every start gets its own folder and URLs, so neither a browser cache nor a
   // process that is still closing can mix old video into a new stream.
@@ -30,12 +37,13 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
   let state = 'starting';
   let busy = false;
   let probing = false;
+  let log = '';
 
   const child = spawn('ffmpeg', [
-    '-hide_banner', '-loglevel', 'warning', '-nostdin',
+    '-hide_banner', '-loglevel', 'info', '-nostats', '-nostdin',
     '-fflags', '+genpts+discardcorrupt',
     '-i', source.url,
-    '-map', '0:v:0', '-map', '0:a:0?',
+    '-map', '0:v:0', '-map', `0:a:${source.audio || 0}?`,
     '-c:v', 'copy',
     // Browsers cannot decode the MP2/AC-3 audio many broadcasts carry.
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-af', 'aresample=async=1000',
@@ -46,8 +54,10 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
   child.stderr.on('data', data => {
+    if (state !== 'starting' || log.length > 65536) return;
+    log += data;
     // The proxy answers 503/403 when it has no free slot: not the link's fault.
-    if (state === 'starting' && /HTTP error (?:503|403)/.test(String(data))) busy = true;
+    if (/HTTP error (?:503|403)/.test(log)) busy = true;
   });
 
   const poll = setInterval(async () => {
@@ -61,7 +71,7 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
     if (!video?.height) return finish('dead');
     state = 'ready';
     clearInterval(poll);
-    onReady({ height: video.height, codec: video.codec_name, startMs: Date.now() - startedAt });
+    onReady({ height: video.height, codec: video.codec_name, audio: parseAudioTracks(log), startMs: Date.now() - startedAt });
   }, 150);
 
   function cleanup() {
@@ -102,4 +112,4 @@ function startHlsStream(source, rootDir, { onReady, onFail, onEnd = () => {} }) 
   };
 }
 
-module.exports = { startHlsStream };
+module.exports = { startHlsStream, parseAudioTracks };

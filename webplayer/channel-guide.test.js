@@ -64,3 +64,19 @@ test('playlist names survive commas and quotes, and broken IDs are dropped', () 
   assert.equal(channels[0].name, 'Eurosport 2');
   assert.equal(channels[0].contentId, id);
 });
+
+test('ids are requested as what they are: infohash or content id', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(letter => letter.repeat(40));
+  const infohash = (name, id) => link(name, { contentId: id, url: `http://proxy/infohash/${id}/x.ts`, isInfohash: true });
+  const at = (name, id) => link(name, { contentId: id, url: `http://proxy/content_id/${id}/x.ts` });
+  const [channel] = buildGuide([
+    at('DAZN F1 aaaa --> NEW LOOP', a), infohash('DAZN F1', a), at('DAZN F1 bbbb --> NEW LOOP', b),
+    at('DAZN F1 cccc --> ELCANO', c), infohash('DAZN F1 (2)', d)
+  ]);
+  assert.deepEqual(channel.sources.map(source => [source.id, source.url.split('/')[3], source.provider]), [
+    [a, 'infohash', 'NEW LOOP'], [b, 'content_id', 'NEW LOOP'], [`${b}-ih`, 'infohash', 'NEW LOOP'],
+    [c, 'content_id', 'ELCANO'], [d, 'infohash', 'ACEPL']
+  ]);
+  const [custom] = buildGuide([{ ...at('ID aaaaaaaa', a), group: 'Custom' }]);
+  assert.deepEqual(custom.sources.map(source => source.url.split('/')[3]), ['content_id', 'infohash']);
+});

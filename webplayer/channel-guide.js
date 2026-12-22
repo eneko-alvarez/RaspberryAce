@@ -259,7 +259,13 @@ function looseCategory(key, country) {
   return 'otros';
 }
 
+// Lists that publish infohashes and content ids mixed, all labelled as content ids.
+const MIXED_LISTS = new Set(['NEW LOOP']);
+const asInfohash = url => url.replace('/content_id/', '/infohash/');
+
 function buildGuide(rawChannels) {
+  // An id that one list labels as an infohash is one in every list.
+  const infohashes = new Set(rawChannels.filter(raw => raw.isInfohash).map(raw => raw.contentId));
   const byId = new Map();
   for (const raw of rawChannels) {
     const custom = raw.group === 'Custom';
@@ -298,13 +304,19 @@ function buildGuide(rawChannels) {
     if (same) {
       same.height = Math.max(same.height || 0, parsed.height || 0) || null;
     } else {
-      channel.sources.push({
+      const isInfohash = infohashes.has(raw.contentId);
+      const source = {
         id: sourceId,
-        url: raw.url,
+        url: isInfohash ? asInfohash(raw.url) : raw.url,
         name: raw.name,
         height: parsed.height,
-        provider: parsed.provider
-      });
+        provider: parsed.provider || (isInfohash ? 'ACEPL' : null)
+      };
+      channel.sources.push(source);
+      // Nothing says which kind this id is: try both, and the history keeps the good one.
+      if (raw.contentId && !isInfohash && (custom || MIXED_LISTS.has(parsed.provider))) {
+        channel.sources.push({ ...source, id: `${sourceId}-ih`, url: asInfohash(raw.url) });
+      }
     }
   }
   const collator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });

@@ -4,7 +4,7 @@
 
 Se elige un canal, no un enlace. El servidor junta todas las fuentes del mismo
 canal, prueba cuatro a la vez y pone la primera que da imagen. Si se corta,
-busca otra sin intervención. «Cambiar fuente» busca una distinta y mantiene la
+espera a que vuelva y a la vez busca otra. «Cambiar fuente» busca una distinta y mantiene la
 imagen actual mientras tanto (25 segundos como máximo).
 
 | Tecla | Acción |
@@ -13,6 +13,7 @@ imagen actual mientras tanto (25 segundos como máximo).
 | ↑ ↓ / RePág AvPág | Canal anterior / siguiente de la lista visible |
 | ← / → | Retroceder 10 segundos / volver al directo |
 | F, M, S | Pantalla completa, silencio, cambiar fuente |
+| A | Siguiente pista de audio, si hay varias |
 | G | Lista de canales en pantalla completa |
 | / | Buscar |
 | Esc | Cerrar la lista o apagar |
@@ -35,6 +36,32 @@ El puntero y los controles se ocultan a los 2,5 segundos sin movimiento.
 `PROXY_SLOTS` (5) debe coincidir con `MAX_CONCURRENT_CHANNELS` del proxy.
 `RACE_WIDTH` (4) es cuántas fuentes se prueban a la vez: con 8 el motor se
 satura y fallan enlaces buenos.
+
+## Cortes
+
+A los 5 segundos con la imagen congelada se buscan otras fuentes sin cerrar la
+actual: gana la primera que dé imagen. Si nada responde, a los 15 segundos se
+cierra la conexión y se vuelve a abrir. Una fuente solo cuenta como fallida si
+hubo que sustituirla.
+
+## Memoria de fuentes
+
+Cada enlace guarda su porcentaje de acierto. Los resultados nuevos quitan peso a
+los viejos (15 % cada uno) y todos pierden la mitad en una semana, así que un
+fallo suelto apenas cuenta y un cambio duradero se aprende en pocos intentos.
+Un enlace sin historial parte de la media de su lista. Se olvida a los 30 días.
+
+## Tipos de ID
+
+AceStream distingue `content_id` e `infohash`; pedir uno como el otro nunca da
+vídeo. AcePL publica infohash. New Loop los mezcla sin avisar: si el ID está en
+AcePL se trata como infohash, y si no, se prueban las dos formas. Lo mismo con
+los IDs pegados en el buscador.
+
+## Audio
+
+Las pistas se leen al abrir la fuente. El botón de idioma solo aparece si hay más
+de una. Al cambiar se abre otra copia con esa pista y se sustituye al estar lista.
 
 ## Señal
 

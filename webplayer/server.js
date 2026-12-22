@@ -151,8 +151,9 @@ async function findChannel(id, res) {
 const validClientId = id => typeof id === 'string' && /^[\w-]{8,64}$/.test(id);
 
 app.post('/api/tune', async (req, res) => {
-  const { channelId, clientId, reason = 'zap', from = null, sourceId = null, hevc } = req.body || {};
-  if (!validClientId(clientId) || !['zap', 'stalled', 'switch'].includes(reason)) {
+  const { channelId, clientId, reason = 'zap', from = null, sourceId = null, audio = 0, hevc } = req.body || {};
+  if (!validClientId(clientId) || !['zap', 'stalled', 'lost', 'switch', 'audio'].includes(reason)
+    || !Number.isInteger(audio) || audio < 0 || audio > 31 || (reason === 'audio' && !sourceId)) {
     return res.status(400).json({ error: 'Petición no válida' });
   }
   try {
@@ -161,7 +162,7 @@ app.post('/api/tune', async (req, res) => {
     if (sourceId && !channel.sources.some(source => source.id === sourceId)) {
       return res.status(404).json({ error: 'Esa fuente ya no está en las listas' });
     }
-    res.status(202).json(tuner.tune({ channel, clientId, reason, from, sourceId, hevc: hevc === true }));
+    res.status(202).json(tuner.tune({ channel, clientId, reason, from, sourceId, audio, hevc: hevc === true }));
   } catch (error) {
     res.status(502).json({ error: error.message });
   }
@@ -171,6 +172,12 @@ app.get('/api/tune/:id', (req, res) => {
   const status = tuner.status(req.params.id);
   if (!status) return res.status(404).json({ error: 'Búsqueda terminada' });
   res.set('Cache-Control', 'no-store').json(status);
+});
+
+// The frozen picture came back by itself: stop looking for another.
+app.post('/api/tune/:id/cancel', (req, res) => {
+  tuner.cancel(req.params.id);
+  res.status(204).end();
 });
 
 // Also called with sendBeacon when the page is closed.

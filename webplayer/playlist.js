@@ -45,6 +45,7 @@ function parsePlaylist(m3u) {
       tvgId: attribute('tvg-id'),
       logo: attribute('tvg-logo'),
       contentId,
+      isInfohash: /\/infohash\//.test(url),
       url
     });
   }
