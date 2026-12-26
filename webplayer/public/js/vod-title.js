@@ -5,7 +5,7 @@
 const SILENT_SAVE_S = 60; // without news from the player, this long means it is being watched
 const DONE_SHARE = .93;   // the credits
 const SAVE_EVERY_MS = 20000;
-const NEXT_IN_S = 10;
+const ANSWER_MS = 2500;  // to begin another episode without loading the page again
 const QUIET_MS = 6000;    // a player that has the title usually says something before this
 
 let title = null;    // film or series on the page
@@ -37,7 +37,7 @@ async function showVodTitle(type, id, play) {
   $('vod-related').innerHTML = '';
   const request = showVodTitle.request = (showVodTitle.request || 0) + 1;
   try {
-    const [detail, library] = await Promise.all([api(`/api/vod/${type}/${id}`), api('/api/vod/library')]);
+    const [detail, library] = await Promise.all([api(`/api/vod/${type}/${id}`), loadLibrary()]);
     if (request !== showVodTitle.request || $('vod-title').hidden) return;
     title = detail;
     vod.library = library;
@@ -61,12 +61,6 @@ function whereToStart() {
   if (entry?.episode && !entry.finished) {
     const soon = entry.available_from > todayIso() ? entry.available_from : null;
     return { season: entry.season, episode: entry.episode, time: entry.time, started: true, soon };
-  }
-  // Never played here, but with episodes marked: the first one that is not.
-  if (entry && !entry.finished) {
-    for (const { season_number: number, episode_count: count } of title.seasons) {
-      for (let episode = 1; episode <= count; episode++) if (!isWatched(number, episode)) return { season: number, episode, time: 0 };
-    }
   }
   return { season: title.seasons[0]?.season_number, episode: 1, time: 0 };
 }
@@ -120,11 +114,6 @@ async function showSeason(number) {
 function renderEpisodes() {
   if (!season) return;
   const entry = vodEntry(title);
-  const aired = season.episodes.filter(isAired);
-  const allWatched = aired.length > 0 && aired.every(episode => isWatched(season.season_number, episode.episode_number));
-  $('vod-season-watched').hidden = !aired.length;
-  $('vod-season-watched').setAttribute('aria-pressed', allWatched);
-  $('vod-season-watched').lastElementChild.textContent = allWatched ? 'Temporada vista' : 'Marcar temporada';
   $('vod-episode-list').innerHTML = season.episodes.map(episode => {
     const number = episode.episode_number;
     const playing = session && session.season === season.season_number && session.episode === number;
@@ -138,8 +127,8 @@ function renderEpisodes() {
         <span class="vod-still">${episode.still_path ? `<img src="${vodImage(episode.still_path, 'w300')}" alt="" width="300" height="169" loading="lazy">` : ''}${here && !playing ? vodProgress(here) : ''}</span>
         <span class="vod-episode-text"><span class="vod-episode-name"><span class="vod-episode-number">${number}</span>${escHtml(episode.name || `Episodio ${number}`)}</span>
           <span class="vod-card-info">${escHtml(playing ? 'Viendo' : info)}</span>
-          ${episode.overview ? `<span class="vod-episode-overview">${escHtml(episode.overview)}</span>` : ''}</span></button>
-      ${soon ? '' : `<button class="vod-check" type="button" data-vod-watched="${number}" aria-pressed="${watched}" aria-label="Episodio ${number} visto" title="${watched ? 'Visto' : 'Marcar como visto'}">${icon('check')}</button>`}</li>`;
+          ${episode.overview ? `<span class="vod-episode-overview">${escHtml(episode.overview)}</span>` : ''}</span>
+        ${watched ? `<span class="vod-seen" title="Visto">${icon('check')}<span class="sr-only">Visto</span></span>` : ''}</button></li>`;
   }).join('') || '<li class="vod-message">Todavía no hay episodios.</li>';
 }
 
@@ -164,15 +153,24 @@ async function episodeAfter(seasonNumber, episodeNumber) {
 }
 
 async function playVod({ season: seasonNumber = null, episode = null, time = 0 }) {
-  endSession();
+  // A player that takes orders goes to another episode by itself, without its play button.
+  const open = session?.frame && session.takesOrders && seasonNumber !== null ? session : null;
+  endSession(Boolean(open));
+  // Some players remember where a film was left: a finished one has to say that it begins again.
+  if (!time && title.media_type === 'movie' && vodEntry(title)?.finished) time = 1;
   const current = session = {
     season: seasonNumber, episode, name: '', runtime: title.runtime, time, duration: 0,
-    next: null, sources: [], first: null, tried: new Set(), source: null, saved: 0, open: 0, reported: false, completed: false
+    next: null, sources: [], first: null, tried: new Set(), source: null, saved: 0, open: 0, reported: false, completed: false,
+    ...(open && { frame: open.frame, source: open.source, takesOrders: true, heard: true, goTo: time })
   };
+  const moved = open && new Promise(resolve => {
+    current.arrived = resolve;
+    setTimeout(() => resolve(false), ANSWER_MS);
+    open.frame.contentWindow.postMessage({ type: 'TV_SET', season: seasonNumber, episode }, '*');
+  });
   $('vod-title').className = `playing ${title.media_type}`;
   $('vod-stage').hidden = false;
   $('vod-none').hidden = true;
-  $('vod-next').hidden = true;
   renderNow();
   renderEpisodes();
   window.scrollTo(0, 0);
@@ -188,8 +186,11 @@ async function playVod({ season: seasonNumber = null, episode = null, time = 0 }
     if (session === current) showNone('No se ha podido abrir', error.message);
     return;
   }
+  const alreadyThere = await moved;
   if (session !== current) return;
   document.querySelector('.vod-episode.playing')?.scrollIntoView({ block: 'nearest' });
+  if (alreadyThere) { renderNow(); return; }
+  current.arrived = null;
   // What worked for this title last time goes first; otherwise, the usual order.
   const last = vodEntry(title)?.source;
   startSource(current.sources.find(source => source.id === last) || current.sources[0]);
@@ -203,7 +204,7 @@ async function loadSources(current) {
 
 function startSource(source) {
   if (!source) { showNone('No disponible', 'No hay ninguna fuente configurada.'); return; }
-  Object.assign(session, { source, reported: false, open: 0 });
+  Object.assign(session, { source, reported: false, takesOrders: false, goTo: 0, open: 0 });
   $('vod-none').hidden = true;
   $('vod-frame').innerHTML = '';
   const frame = document.createElement('iframe');
@@ -257,8 +258,6 @@ function renderNow() {
   $('vod-now-title').textContent = title.title;
   $('vod-now-info').textContent = tv ? `T${session.season} E${session.episode} ${session.name}`.trim() : [vodYear(title), title.runtime && `${title.runtime} min`].filter(Boolean).join(', ');
   $('vod-next-btn').hidden = !session.next?.aired;
-  $('vod-sources').innerHTML = session.sources.length > 1 ? session.sources.map(source =>
-    `<button class="chip" type="button" data-vod-source="${escHtml(source.id)}" aria-pressed="${session.source === source && Boolean(session.frame)}">${escHtml(source.id)}</button>`).join('') : '';
   $('vod-bad').hidden = !session.frame;
 }
 
@@ -266,7 +265,7 @@ function renderNow() {
 
 const sessionAt = () => ({
   season: session.season, episode: session.episode, episode_name: session.name,
-  time: session.time, duration: session.duration, source: session.source?.id
+  time: session.time, duration: session.duration, source: session.source?.id, reopened: session.reopened
 });
 
 async function saveProgress(force) {
@@ -282,13 +281,17 @@ async function completeSession() {
   renderEpisodes();
 }
 
-function reportTime(time, duration) {
+function reportTime(time, duration, force) {
   // An advert also has a length, but a short one.
   if (!(duration > 120) || !(time >= 0)) return;
   Object.assign(session, { reported: true, time, duration });
-  if (time / duration >= DONE_SHARE) completeSession();
-  else if (time > 5) saveProgress();
+  if (time / duration >= DONE_SHARE) { completeSession(); return; }
+  // It went to the end and came back: it was not finished.
+  if (session.completed) Object.assign(session, { completed: false, reopened: true });
+  if (time > 5) saveProgress(force);
 }
+
+const isEpisode = at => Number(at?.season) === session.season && Number(at?.episode) === session.episode;
 
 window.addEventListener('message', event => {
   if (!session?.frame || event.source !== session.frame.contentWindow) return;
@@ -297,17 +300,32 @@ window.addEventListener('message', event => {
   let message = event.data;
   if (typeof message === 'string') { try { message = JSON.parse(message); } catch { return; } }
   const data = message?.data;
+  if (session.arrived) {
+    // Until it changes, what it says is about the previous episode.
+    if (!isEpisode(message) && !isEpisode(data?.player_info)) return;
+    session.arrived(true);
+    session.arrived = null;
+  }
   if (message?.type === 'MEDIA_NOT_FOUND') skipSource(true);
   else if (message?.type === 'PLAYER_EVENT' && data) {
-    if (data.event === 'error') { if (!session.reported) skipSource(true); return; }
-    if (Number(data.season) && Number(data.episode) && session.season !== null &&
-      (Number(data.season) !== session.season || Number(data.episode) !== session.episode)) {
-      followEpisode(Number(data.season), Number(data.episode));
+    // Two dialects: vidsrc's (player_status…), which also takes orders, and KeepFast's.
+    if (data.player_status) session.takesOrders = true;
+    const status = data.player_status || data.event;
+    const at = data.player_info || data;
+    const time = Number(data.player_progress ?? data.currentTime);
+    const duration = Number(data.player_duration ?? data.duration);
+    if (status === 'error') { if (!session.reported) skipSource(true); return; }
+    if (Number(at.season) && Number(at.episode) && session.season !== null && !isEpisode(at)) {
+      followEpisode(Number(at.season), Number(at.episode));
       return;
     }
-    reportTime(Number(data.currentTime), Number(data.duration));
-    if (data.event === 'pause') saveProgress(true);
-    if (data.event === 'ended') completeSession().then(offerNext);
+    if (session.goTo && duration > 0) {
+      event.source.postMessage({ player: true, action: `seek${Math.floor(session.goTo)}` }, '*');
+      session.goTo = 0;
+      return;
+    }
+    if (['completed', 'ended'].includes(status)) completeSession();
+    else reportTime(time, duration, ['paused', 'pause', 'seeked'].includes(status));
   } else if (message?.type === 'MEDIA_DATA' && data) {
     const saved = data[title.tmdb_id];
     const progress = session.season === null ? saved?.progress : saved?.show_progress?.[`s${session.season}e${session.episode}`]?.progress;
@@ -323,32 +341,14 @@ async function followEpisode(seasonNumber, episode) {
   const current = session;
   if (current.following) return;
   current.following = true;
-  clearInterval(offerNext.timer);
-  $('vod-next').hidden = true;
   if (current.next?.season === seasonNumber && current.next.episode === episode) await completeSession();
   const [found, next] = await Promise.all([findEpisode(seasonNumber, episode), episodeAfter(seasonNumber, episode)]).catch(() => []);
   if (session !== current) return;
-  Object.assign(session, { season: seasonNumber, episode, name: found?.name || '', runtime: found?.runtime, next, time: 0, duration: 0, completed: false, saved: 0, first: null, following: false, tried: new Set() });
+  Object.assign(session, { season: seasonNumber, episode, name: found?.name || '', runtime: found?.runtime, next, time: 0, duration: 0, completed: false, reopened: false, goTo: 0, saved: 0, first: null, following: false, tried: new Set() });
   await loadSources(session).catch(() => {});
   session.source = session.sources.find(source => source.id === session.source.id) || session.source;
   renderNow();
   await showSeason(seasonNumber);
-}
-
-function offerNext() {
-  clearInterval(offerNext.timer);
-  if (!session?.next?.aired) return;
-  const { next } = session;
-  const current = session;
-  let left = NEXT_IN_S;
-  const tick = () => {
-    if (session !== current || current.episode === next.episode && current.season === next.season) { clearInterval(offerNext.timer); return; }
-    $('vod-next-text').textContent = `Siguiente en ${left} s: T${next.season} E${next.episode} ${next.episode_name || ''}`.trim();
-    // Some players go on by themselves: give them a moment before showing this.
-    $('vod-next').hidden = left > NEXT_IN_S - 3;
-    if (left-- <= 0) { clearInterval(offerNext.timer); playVod(next); }
-  };
-  offerNext.timer = setInterval(tick, 1000);
 }
 
 // Players that tell nothing: only the time the page has been open is known.
@@ -359,12 +359,11 @@ setInterval(() => {
   if (session.runtime && session.open >= session.runtime * 60) completeSession();
 }, 5000);
 
-function endSession() {
+function endSession(keepPlayer = false) {
   if (!session) return;
-  clearInterval(offerNext.timer);
   if (session.reported && session.time > 5) saveProgress(true);
   session = null;
-  $('vod-frame').innerHTML = '';
+  if (!keepPlayer) $('vod-frame').innerHTML = '';
 }
 
 function closeVodTitle() {
@@ -387,7 +386,8 @@ $('vod-title').addEventListener('click', async event => {
   let element;
   if ((element = target('[data-vod-overview]'))) element.setAttribute('aria-expanded', element.getAttribute('aria-expanded') !== 'true');
   else if (target('[data-vod-start]')) playVod(whereToStart());
-  else if (target('[data-vod-restart]')) playVod({ ...whereToStart(), time: 0 });
+  // Not 0: without a minute, some players go back to the one they remember.
+  else if (target('[data-vod-restart]')) playVod({ ...whereToStart(), time: 1 });
   else if (target('[data-vod-back]')) {
     if (history.state?.inside) history.back();
     else { history.replaceState(null, '', '/#vod'); route(); }
@@ -402,29 +402,10 @@ $('vod-title').addEventListener('click', async event => {
     const entry = vodEntry(title);
     const here = entry && !entry.finished && entry.season === season.season_number && entry.episode === episode;
     playVod({ season: season.season_number, episode, time: here ? entry.time : 0 });
-  } else if ((element = target('[data-vod-watched]')) || (element = target('#vod-season-watched'))) {
-    const single = element.dataset.vodWatched;
-    const episodes = single ? [Number(single)] : season.episodes.filter(isAired).map(episode => episode.episode_number);
-    const value = element.getAttribute('aria-pressed') !== 'true';
-    const number = season.season_number;
-    const entry = vodEntry(title);
-    await changeLibrary('watched', { item: title, season: number, episodes, value });
-    // Marking the one it was left at moves the series on.
-    if (value && !session && entry?.listed && entry.season === number && episodes.includes(entry.episode)) {
-      const last = Math.max(...episodes);
-      const next = await episodeAfter(number, last);
-      await changeLibrary('complete', { item: title, at: { season: number, episode: last }, next: next?.air_date ? next : null });
-    }
-    if (!session) renderAbout();
-    const scroll = $('vod-episode-list').scrollTop;
-    renderEpisodes();
-    $('vod-episode-list').scrollTop = scroll;
-    if (single) document.querySelector(`[data-vod-watched="${single}"]`)?.focus();
-  } else if ((element = target('[data-vod-source]'))) changeSource(element.dataset.vodSource);
+  }
   else if (target('#vod-bad')) skipSource(false);
   else if (target('[data-vod-again]')) { session.tried.clear(); if (session.sources.length) changeSource(session.sources[0].id); else playVod(session); }
-  else if (target('#vod-next-btn') || target('#vod-next-now')) { const { next } = session; await completeSession(); playVod(next); }
-  else if (target('#vod-next-cancel')) { clearInterval(offerNext.timer); $('vod-next').hidden = true; }
+  else if (target('#vod-next-btn')) { const { next } = session; await completeSession(); playVod(next); }
   else if (target('[data-vod-close]')) {
     endSession();
     $('vod-stage').hidden = true;

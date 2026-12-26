@@ -54,11 +54,10 @@ function createVodLibrary(file, now = Date.now) {
     };
   }
 
-  function mark(entry, season, episodes, watched) {
-    const set = new Set(entry.watched?.[season] || []);
-    for (const episode of episodes) watched ? set.add(episode) : set.delete(episode);
-    entry.watched = { ...entry.watched, [season]: [...set].sort((a, b) => a - b) };
-    if (!set.size) delete entry.watched[season];
+  function mark(watched, season, episode, seen) {
+    const others = (watched[season] || []).filter(number => number !== episode);
+    watched[season] = seen ? [...others, episode].sort((a, b) => a - b) : others;
+    if (!watched[season].length) delete watched[season];
   }
 
   return {
@@ -68,8 +67,12 @@ function createVodLibrary(file, now = Date.now) {
     progress(rawItem, at = {}) {
       const item = cleanItem(rawItem);
       const key = keyOf(item);
+      const where = position(item, at);
+      const { watched = {} } = state.titles[key] || {};
+      // It went past the end by mistake and came back.
+      if (at.reopened && item.media_type === 'tv') mark(watched, where.season, where.episode, false);
       state.titles[key] = {
-        watched: state.titles[key]?.watched || {}, ...item, ...position(item, at),
+        watched, ...item, ...where,
         time: seconds(at.time), duration: seconds(at.duration),
         source: typeof at.source === 'string' ? at.source.slice(0, 60) : null,
         listed: true, updated_at: now()
@@ -84,24 +87,13 @@ function createVodLibrary(file, now = Date.now) {
       const key = keyOf(item);
       const done = position(item, at);
       const entry = { watched: {}, ...state.titles[key], ...item };
-      if (item.media_type === 'tv') mark(entry, done.season, [done.episode], true);
+      if (item.media_type === 'tv') mark(entry.watched, done.season, done.episode, true);
       Object.assign(entry, next ? position(item, next) : done, {
         time: 0, duration: 0, finished: !next, listed: Boolean(next), updated_at: now()
       });
       if (at.source) entry.source = String(at.source).slice(0, 60);
       state.titles[key] = entry;
       state.pending = state.pending.filter(other => keyOf(other) !== key);
-      return commit();
-    },
-
-    setWatched(rawItem, season, episodes, watched) {
-      const item = cleanItem(rawItem);
-      const key = keyOf(item);
-      const numbers = Array.isArray(episodes) ? episodes.map(Number).filter(number => Number.isInteger(number) && number > 0) : [];
-      if (item.media_type !== 'tv' || counter(season) === null || !numbers.length) throw new Error('Episodios no válidos');
-      const entry = { watched: {}, listed: false, updated_at: now(), ...state.titles[key], ...item };
-      mark(entry, counter(season), numbers, watched);
-      state.titles[key] = entry;
       return commit();
     },
 

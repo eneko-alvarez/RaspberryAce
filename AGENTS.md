@@ -22,8 +22,8 @@ This repository defines a RaspberryAce/AceStream Docker Compose stack. Treat the
 - Changing channel (`POST /api/tune`) opens up to four links at once and keeps the
   first with decodable video. `PROXY_SLOTS` (5) must match `MAX_CONCURRENT_CHANNELS`
   in `httproxy`. Results are remembered in `/data/source-health.json`.
-- `webplayer/signal-scan.js` checks channels on request and, every 30 minutes and
-  only while nothing is playing, favourites.
+- `webplayer/signal-scan.js` checks channels on request and the favourites when
+  somebody opens the TV (once every three hours at most, never while something plays).
 
 ## Build, Test, and Development Commands
 

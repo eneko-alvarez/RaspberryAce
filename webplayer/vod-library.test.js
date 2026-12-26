@@ -38,10 +38,20 @@ test('finishing an episode marks it and moves on; the last one leaves the list',
   assert.deepEqual([entry.finished, entry.listed], [undefined, true]);
 });
 
+test('an episode that was only finished by mistake loses its mark', t => {
+  const { store } = library(t);
+  store.complete(show, { season: 1, episode: 1 }, { season: 1, episode: 2 });
+  store.complete(show, { season: 1, episode: 2 }, { season: 1, episode: 3 });
+  const entry = store.progress(show, { season: 1, episode: 2, time: 900, duration: 3000, reopened: true }).titles['tv:1399'];
+  assert.deepEqual([entry.episode, entry.time, entry.watched], [2, 900, { 1: [1] }]);
+  // Watching an old one again does not.
+  assert.deepEqual(store.progress(show, { season: 1, episode: 1, time: 60, duration: 3000 }).titles['tv:1399'].watched, { 1: [1] });
+});
+
 test('removing a title from the list keeps its marks, and can be undone', t => {
   const { store } = library(t);
-  store.setWatched(show, 1, [3, 1, 2], true);
-  store.setWatched(show, 1, [2], false);
+  store.complete(show, { season: 1, episode: 3 }, { season: 1, episode: 4 });
+  store.complete(show, { season: 1, episode: 1 }, { season: 1, episode: 2 });
   store.progress(show, { season: 1, episode: 2 });
   let entry = store.setListed(show, false).titles['tv:1399'];
   assert.deepEqual([entry.listed, entry.watched], [false, { 1: [1, 3] }]);
@@ -63,7 +73,6 @@ test('bad data is refused', t => {
   assert.throws(() => store.progress({ media_type: 'person', tmdb_id: 1 }));
   assert.throws(() => store.progress({ ...show, tmdb_id: 'x' }));
   assert.throws(() => store.progress(show, { season: 1 }));
-  assert.throws(() => store.setWatched(film, 1, [1], true));
   assert.deepEqual(store.snapshot(), { titles: {}, pending: [] });
 });
 

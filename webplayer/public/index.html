@@ -16,7 +16,6 @@
   <!-- Lucide icons (ISC) -->
   <svg class="sprite" aria-hidden="true">
     <symbol id="i-tv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5" /><rect width="20" height="15" x="2" y="7" rx="2" /></symbol>
-    <symbol id="i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /><path d="m9 15 6-6" /></symbol>
     <symbol id="i-clapperboard" viewBox="0 0 24 24"><path d="m12.296 3.464 3.02 3.956" /><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z" /><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="m6.18 5.276 3.1 3.899" /></symbol>
     <symbol id="i-languages" viewBox="0 0 24 24"><path d="m5 8 6 6" /><path d="m4 14 6-6 2-3" /><path d="M2 5h12" /><path d="M7 2h1" /><path d="m22 22-5-10-5 10" /><path d="M14 18h6" /></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></symbol>
@@ -49,7 +48,6 @@
     <h1><svg class="icon" aria-hidden="true"><use href="#i-tv"/></svg><span translate="no">AceStream TV</span></h1>
     <nav id="mode-tabs" aria-label="Secciones">
       <button id="live-tab" class="mode-tab" type="button" data-mode="live"><svg class="icon" aria-hidden="true"><use href="#i-tv"/></svg>TV</button>
-      <button id="links-tab" class="mode-tab" type="button" data-mode="links"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Links</button>
       <button id="vod-tab" class="mode-tab" type="button" data-mode="vod"><svg class="icon" aria-hidden="true"><use href="#i-clapperboard"/></svg>VOD</button>
     </nav>
     <div id="search-wrap">
@@ -126,10 +124,9 @@
         </div>
       </div>
       <div id="guide-list" tabindex="-1"></div>
+      <div id="links" hidden></div>
     </section>
   </main>
-
-  <main id="links" hidden></main>
 
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="settings-head">
@@ -159,11 +156,6 @@
             <p id="vod-none-text"></p>
             <button class="btn" type="button" data-vod-again>Reintentar</button>
           </div>
-          <div id="vod-next" hidden>
-            <span id="vod-next-text"></span>
-            <button id="vod-next-now" class="btn primary" type="button">Ver ya</button>
-            <button id="vod-next-cancel" class="btn" type="button">Cancelar</button>
-          </div>
         </div>
         <div id="vod-now">
           <div class="now-text">
@@ -171,19 +163,14 @@
             <p id="vod-now-info"></p>
           </div>
           <button id="vod-next-btn" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-skip-forward"/></svg>Siguiente episodio</button>
+          <button id="vod-bad" class="btn" type="button" title="Cambiar fuente"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg>Cambiar fuente</button>
           <button class="btn icon-btn" type="button" data-vod-close aria-label="Cerrar el reproductor" title="Cerrar"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-        </div>
-        <div id="vod-source-bar">
-          <span class="muted">Fuente</span>
-          <div id="vod-sources" class="chips small" role="group" aria-label="Fuente"></div>
-          <button id="vod-bad" class="tool" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg>No se ve, probar otra</button>
         </div>
       </section>
       <section id="vod-about"></section>
       <section id="vod-episodes" aria-label="Episodios" hidden>
         <div class="vod-episodes-head">
           <div id="vod-seasons" class="chips" role="group" aria-label="Temporadas"></div>
-          <button id="vod-season-watched" class="tool" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span></span></button>
         </div>
         <ul id="vod-episode-list"></ul>
       </section>

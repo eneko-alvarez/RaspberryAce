@@ -32,8 +32,13 @@ La versión para televisores está en `/tv/`: ver [TV_APPS.md](TV_APPS.md).
 - `hls-stream.js`: un proceso ffmpeg por fuente abierta.
 - `source-health.js`: recuerda qué enlaces y qué listas funcionan
   (`/data/source-health.json`) para empezar por ellos.
-- `signal-scan.js`: «Comprobar señal». Además revisa los favoritos
-  cada 30 minutos, solo si nadie está viendo nada.
+- `signal-scan.js`: «Comprobar señal». Además revisa los favoritos al abrir la TV
+  (web o tele), dos fuentes a la vez, como mucho una vez cada tres horas y solo si
+  nadie está viendo nada. Con la página abierta no se repite, y sin nadie delante
+  o en el VOD no se comprueba nada.
+
+«Links» es una sección más de la guía web (`public/js/links.js`): la agenda de
+partidos se lee al entrar y se conserva diez minutos.
 
 `PROXY_SLOTS` (5) debe coincidir con `MAX_CONCURRENT_CHANNELS` del proxy.
 `RACE_WIDTH` (4) es cuántas fuentes se prueban a la vez: con 8 el motor se

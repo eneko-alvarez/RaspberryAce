@@ -35,11 +35,16 @@ async function loadGuide() {
 }
 
 let refreshing = false;
+let opening = true; // the server checks the favourites when somebody opens the TV, not later
+async function readStatus() {
+  tvStatus = await api(`/api/status${opening ? '?opening=1' : ''}`);
+  opening = false;
+}
 async function refreshStatus() {
   if (refreshing || document.hidden) return;
   refreshing = true;
   try {
-    tvStatus = await api('/api/status');
+    await readStatus();
     if (tvStatus.version && tvStatus.version !== guideVersion) await loadGuide();
     if (mode === 'guide') renderGuide();
     if (mode === 'bar') renderBar();
@@ -447,6 +452,7 @@ document.addEventListener('visibilitychange', () => {
     $('tuning').hidden = true;
     setMode('watch');
   } else {
+    opening = true;
     refreshStatus();
     if (channels.length) openGuide();
   }
@@ -456,7 +462,7 @@ async function start() {
   $('tuning').hidden = false;
   for (;;) {
     try {
-      tvStatus = await api('/api/status');
+      await readStatus();
       await loadGuide();
       break;
     } catch (error) {

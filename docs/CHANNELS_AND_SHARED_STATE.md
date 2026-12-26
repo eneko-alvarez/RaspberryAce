@@ -76,8 +76,8 @@ El estado posterior a esta revisión inicial se recoge en la sección de reparac
 
 - Los favoritos y los IDs añadidos por el buscador se guardan en el servidor,
   dentro de `/data/shared-state.json`, en el volumen `webplayer-data` de Compose.
-- Los navegadores consultan `/api/status` cada tres segundos y al volver
-  a primer plano. Añadir o quitar favoritos afecta a todos los dispositivos.
+- Con la TV a la vista, los navegadores consultan `/api/status` cada tres segundos
+  y al volver a primer plano. Añadir o quitar favoritos afecta a todos los dispositivos.
 - Un favorito es un canal, no un enlace. Los de la v1 se convierten al arrancar;
   el archivo anterior queda en `/data/shared-state.json.v1`.
 - Los IDs manuales se publican también en `/api/guide`, categoría `custom`.

@@ -1,7 +1,7 @@
 // Players of other sites that are embedded by TMDb id, in the order they are tried.
 // All of them share the same addresses: /embed/movie/<id> and /embed/tv/<id>/<season>/<episode>.
-// Options go in the configured address, only for the ones that document them: others say
-// that they do not have the title when they get any. {t} is the second to start at.
+// Options go in the configured address, as each one documents them.
+// {t} is the second to start at; without one, the option is not sent.
 function vodSources(main, others) {
   const sources = [];
   for (const address of [main, ...String(others || '').split(',')]) {

@@ -302,13 +302,17 @@ test('scan finds signal, gives way to a zap and then resumes', async t => {
 test('automatic checks wait while something is playing', async t => {
   const { tuner, log, scan } = setup(t, { a: [5], b: [5] });
   await finished(tuner, tuner.tune({ channel: channel('uno', 'a'), clientId: 'tv' }).id);
-  scan.keepFresh([channel('dos', 'b')]);
+  scan.checkOnOpening([channel('dos', 'b')]);
   await sleep(60);
   assert.deepEqual(log.started, ['a']);
   tuner.release('tv');
   await sleep(60);
   assert.deepEqual(log.started, ['a', 'b']);
   assert.equal(log.open.size, 0);
+  // Opening the page again soon does not repeat it.
+  scan.checkOnOpening([channel('dos', 'b')]);
+  await sleep(60);
+  assert.deepEqual(log.started, ['a', 'b']);
 });
 
 test('source history survives a restart and a damaged file', t => {

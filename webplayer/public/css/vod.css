@@ -56,45 +56,38 @@
 #vod-episodes { padding: 0 24px; }
 .vod-episodes-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-bottom: 10px; }
 #vod-seasons { min-width: 0; }
-#vod-season-watched { color: var(--text2); }
-#vod-season-watched[aria-pressed="true"] { color: var(--signal); }
 #vod-episode-list { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 6px; }
 .vod-episode { position: relative; border-radius: 10px; background: var(--surface); }
 .vod-episode:not(.soon):hover { background: var(--surface2); }
-.vod-episode-play { display: flex; gap: 14px; width: 100%; height: 100%; padding: 10px 58px 10px 10px; border: 0; border-radius: 10px; background: none; text-align: left; }
-.vod-episode-play:focus-visible, .vod-check:focus-visible { outline-offset: -2px; }
+.vod-episode-play { display: flex; gap: 14px; width: 100%; height: 100%; padding: 10px 14px 10px 10px; border: 0; border-radius: 10px; background: none; text-align: left; }
+.vod-episode-play:focus-visible { outline-offset: -2px; }
 .vod-episode-play:disabled { cursor: default; }
 .vod-episode .vod-still { flex: none; width: 168px; height: fit-content; }
 .vod-episode-text { flex: 1; min-width: 0; }
 .vod-episode-name { display: block; font-size: 18px; font-weight: 600; line-height: 1.25; }
 .vod-episode-number { margin-right: 8px; color: var(--accent2); font-weight: 700; font-variant-numeric: tabular-nums; }
 .vod-episode-overview { margin-top: 5px; color: #b8b8cd; font-size: 15px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.vod-check { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; color: #6d6d8a; }
-.vod-check:hover { background: #ffffff14; color: var(--text); }
-.vod-check[aria-pressed="true"] { color: var(--signal); }
+.vod-seen { flex: none; align-self: center; color: var(--signal); }
+.vod-seen .icon { display: block; width: 24px; height: 24px; stroke-width: 2.5; }
 .watched:not(.playing) .vod-still img, .soon .vod-still img { opacity: .45; }
 .watched:not(.playing) .vod-episode-name, .soon .vod-episode-name { color: var(--text2); }
 .vod-episode.playing, .vod-episode.playing:hover { background: var(--accent2); }
-.playing .vod-episode-name, .vod-episode.playing :is(.vod-episode-name, .vod-episode-number, .vod-card-info, .vod-episode-overview, .vod-check) { color: inherit; }
+.playing .vod-episode-name, .vod-episode.playing :is(.vod-episode-name, .vod-episode-number, .vod-card-info, .vod-episode-overview, .vod-seen) { color: inherit; }
 .vod-episode.playing { color: #14141c; }
-.vod-episode.playing .vod-check[aria-pressed="false"] { opacity: .45; }
 #vod-related { padding: 12px 24px 0; }
 
 /* ── Player ── */
 #vod-stage { padding: 16px 24px 8px; }
 #vod-screen { position: relative; width: min(100%, calc((100dvh - var(--header) - 150px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; border-radius: 10px; overflow: hidden; background: #000; }
 #vod-frame, #vod-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-#vod-now, #vod-source-bar { display: flex; align-items: center; gap: 8px; width: min(100%, calc((100dvh - var(--header) - 150px) * 16 / 9)); margin: 0 auto; padding-top: 12px; }
+#vod-now { display: flex; align-items: center; gap: 8px; width: min(100%, calc((100dvh - var(--header) - 150px) * 16 / 9)); margin: 0 auto; padding-top: 12px; }
 #vod-now h2 { font-size: 22px; line-height: 1.15; }
 #vod-now p { color: var(--text2); font-size: 17px; }
-#vod-source-bar { padding-top: 6px; font-size: 15px; }
-#vod-source-bar #vod-bad { margin-left: auto; color: var(--text2); }
-#vod-source-bar #vod-bad.hint { background: var(--accent2); color: #14141c; }
+#vod-bad.hint { background: var(--accent2); color: #14141c; }
 #vod-none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px 24px; background: #000; text-align: center; }
 #vod-none h2 { font-size: 26px; }
 #vod-none p { color: var(--text2); font-size: 17px; }
 #vod-none .btn { margin-top: 12px; }
-#vod-next { position: absolute; right: 16px; bottom: 64px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 10px 10px 10px 16px; border-radius: 10px; background: #14141cf7; font-weight: 600; }
 .playing > #vod-about { display: none; }
 
 @media (min-width: 900px) {
@@ -136,19 +129,16 @@
   .vod-overview { font-size: 17px; }
   .vod-actions .primary { flex: 1 1 100%; }
   #vod-episodes { padding: 0 10px; }
-  .vod-episode-play { gap: 10px; padding: 8px 50px 8px 8px; }
+  .vod-episode-play { gap: 10px; padding: 8px 12px 8px 8px; }
   .vod-episode .vod-still { width: 116px; }
   .vod-episode-name { font-size: 17px; }
-  .vod-check { top: 4px; right: 4px; }
   #vod-related { padding: 8px 12px 0; }
   #vod-stage { position: sticky; top: 0; z-index: 30; padding: 0 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
   #vod-screen { width: 100%; border-radius: 0; }
-  #vod-now, #vod-source-bar { width: 100%; padding: 8px 12px 0; }
+  #vod-now { width: 100%; padding: 8px 12px 0; }
   #vod-now h2 { font-size: 18px; }
   #vod-now p { font-size: 15px; }
-  #vod-next-btn { width: 44px; padding: 0; gap: 0; font-size: 0; }
-  #vod-source-bar > .muted { display: none; }
-  #vod-sources { flex: 1; min-width: 0; }
+  #vod-next-btn, #vod-bad { width: 44px; padding: 0; gap: 0; font-size: 0; }
   .playing #vod-episodes { padding-top: 12px; }
   .tmdb-credit { padding: 24px 14px 0; }
 }

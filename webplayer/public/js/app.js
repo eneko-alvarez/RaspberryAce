@@ -27,10 +27,14 @@ async function loadGuide() {
 }
 
 let statusPending = false;
+let opening = true; // the server checks the favourites when somebody opens the TV, not later
 async function refreshStatus() {
-  if (statusPending || document.hidden) return;
+  if (statusPending || document.hidden || appMode === 'vod') return;
   statusPending = true;
-  try { applyStatus(await api('/api/status')); }
+  try {
+    applyStatus(await api(`/api/status${opening ? '?opening=1' : ''}`));
+    opening = false;
+  }
   catch (error) { console.warn('Status unavailable:', error.message); }
   finally { statusPending = false; }
 }
@@ -70,7 +74,7 @@ function visibleCategories() {
 function currentCategory() {
   const wanted = view.category;
   const visible = visibleCategories();
-  if (wanted === 'favoritos' || visible.some(item => item.id === wanted)) return wanted;
+  if (['favoritos', 'links'].includes(wanted) || visible.some(item => item.id === wanted)) return wanted;
   return tvStatus.favorites.length || !visible.length ? 'favoritos' : visible[0].id;
 }
 
@@ -138,6 +142,15 @@ function rowHtml(channel) {
 
 function renderGuide() {
   const list = $('guide-list');
+  const query = $('search').value.trim();
+  const category = query ? null : currentCategory();
+  const chip = (id, name, active, kind) => `<button class="chip" type="button" data-${kind}="${escHtml(id)}" aria-pressed="${active}">${escHtml(name)}</button>`;
+  $('categories').innerHTML = [{ id: 'favoritos', name: 'Favoritos' }, ...visibleCategories(), { id: 'links', name: 'Links' }]
+    .map(item => chip(item.id, item.name, item.id === category, 'category')).join('');
+  const links = category === 'links';
+  $('links').hidden = !links;
+  list.hidden = $('guide-tools').hidden = links;
+  if (links) { $('groups').hidden = true; return; } // the channel keys go on with the last list
   if (!channels.length) {
     list.innerHTML = guideError
       ? `<div class="empty"><p>${escHtml(guideError)}</p><button class="btn primary" type="button" data-reload>Volver a cargar</button></div>`
@@ -146,14 +159,9 @@ function renderGuide() {
   }
   const sections = guideSections();
   const [first] = sections;
-  const chip = (id, name, active, kind) => `<button class="chip" type="button" data-${kind}="${escHtml(id)}" aria-pressed="${active}">${escHtml(name)}</button>`;
-  const category = first.search ? null : currentCategory();
-  $('categories').innerHTML = [{ id: 'favoritos', name: 'Favoritos' }, ...visibleCategories()]
-    .map(item => chip(item.id, item.name, item.id === category, 'category')).join('');
   $('groups').hidden = !first.group;
   $('groups').innerHTML = first.group ? groupNames().map(name => chip(name, name, name === first.group, 'group')).join('') : '';
 
-  const query = $('search').value.trim();
   if (first.search && looksLikeAceId(query)) {
     visibleIds = [];
     list.innerHTML = `<div class="empty"><p>Esto es un ID de AceStream.</p><button class="btn primary" type="button" data-custom>${icon('play')}Reproducir este ID</button><p class="form-error" role="alert"></p></div>`;
@@ -228,11 +236,13 @@ async function toggleScan() {
 
 function selectView(category, group = null) {
   view = { category, group };
-  if (group !== HIDDEN_GROUP) prefs.write('view', view); // the page never opens there by itself
+  // The page never opens there by itself.
+  if (group !== HIDDEN_GROUP && category !== 'links') prefs.write('view', view);
   $('search').value = '';
   renderGuide();
+  if (category === 'links') openLinkMatches();
   $('guide-list').scrollTop = 0;
-  document.querySelector('#guide-head .chip[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  document.querySelector('#guide-head .chip[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 async function toggleFavorite(id) {
@@ -377,13 +387,13 @@ function route(back = false) {
 }
 
 function setAppMode(mode, title = null, back = false) {
-  appMode = ['links', 'vod'].includes(mode) ? mode : 'live';
+  const fromVod = appMode === 'vod';
+  appMode = mode === 'vod' ? 'vod' : 'live';
   if (appMode !== 'live') closePlayer();
   closeVodTitle();
   document.title = 'AceStream TV';
   document.body.classList.toggle('vod-mode', appMode === 'vod');
   tvEl.hidden = appMode !== 'live';
-  $('links').hidden = appMode !== 'links';
   for (const tab of document.querySelectorAll('.mode-tab')) {
     const active = tab.dataset.mode === appMode;
     tab.classList.toggle('active', active);
@@ -391,7 +401,6 @@ function setAppMode(mode, title = null, back = false) {
     else tab.removeAttribute('aria-current');
   }
   $('search').value = '';
-  $('search-wrap').hidden = appMode === 'links';
   $('settings-btn').hidden = appMode !== 'live';
   $('search').placeholder = matchMedia('(max-width: 599px)').matches ? 'Buscar…' : appMode === 'vod' ? 'Buscar película o serie…' : 'Buscar canal o pegar ID…';
   $('channel-count').textContent = '';
@@ -404,8 +413,10 @@ function setAppMode(mode, title = null, back = false) {
     else if (vod.query) { vod.query = ''; if (vod.home) refreshVodList(); }
     showVodHome();
   }
-  if (appMode === 'links') refreshLinkMatches();
-  if (appMode === 'live') renderGuide();
+  if (appMode !== 'live') return;
+  if (mode === 'links') selectView('links'); // its address when it was a section
+  else renderGuide();
+  if (fromVod) { opening = true; refreshStatus(); }
 }
 
 /* ── Events ── */
@@ -515,7 +526,7 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('previoustrack', () => zapBy(-1));
   navigator.mediaSession.setActionHandler('nexttrack', () => zapBy(1));
 }
-document.addEventListener('visibilitychange', refreshStatus);
+document.addEventListener('visibilitychange', () => { opening = true; refreshStatus(); });
 window.addEventListener('popstate', () => {
   const scroll = vod.scroll;
   route(true);

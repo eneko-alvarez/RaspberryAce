@@ -3,11 +3,12 @@ let externalLinks = [];
 let linkMatches = [];
 let linkMatchesStatus = '';
 let linkMatchesRequest;
+let linkMatchesAt = 0;
+const MATCHES_TTL_MS = 10 * 60 * 1000;
 
 function initLinks() {
   $('links').innerHTML = `
     <div class="links-head">
-      <h2>Links</h2>
       <button class="btn" type="button" data-link-form="link-form">Añadir enlace</button>
       <button class="btn" type="button" data-link-form="link-settings">Ajustes</button>
       <button class="btn" type="button" id="links-refresh">${icon('refresh-cw')}Actualizar</button>
@@ -104,7 +105,13 @@ function updateLinkMatches() {
     }).join('')}</ul></section>`).join('');
 }
 
+// Reading the agenda takes a while: coming back to it does not repeat it.
+function openLinkMatches() {
+  if (Date.now() - linkMatchesAt > MATCHES_TTL_MS) refreshLinkMatches();
+}
+
 async function refreshLinkMatches() {
+  linkMatchesAt = Date.now();
   const request = {};
   linkMatchesRequest = request;
   linkMatches = [];
@@ -118,6 +125,7 @@ async function refreshLinkMatches() {
   } catch (error) {
     if (linkMatchesRequest !== request) return;
     linkMatchesStatus = error.message;
+    linkMatchesAt = 0;
   }
   updateLinkMatches();
 }

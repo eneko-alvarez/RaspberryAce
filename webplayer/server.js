@@ -132,7 +132,7 @@ app.get('/api/status', async (req, res) => {
   try {
     const { key, channels, byId } = await getGuide();
     const shared = sharedSnapshot();
-    scan.keepFresh(shared.favorites.map(id => byId.get(id)).filter(Boolean));
+    if (req.query.opening) scan.checkOnOpening(shared.favorites.map(id => byId.get(id)).filter(Boolean));
     const signals = {};
     for (const channel of channels) {
       const signal = health.signal(channel);
@@ -408,11 +408,10 @@ app.get('/api/vod/search', vodRoute(async req => {
 app.get('/api/vod/library', (req, res) => res.json(vodLibrary.snapshot()));
 
 app.post('/api/vod/library/:change', (req, res) => {
-  const { item, at, next, season, episodes, value } = req.body || {};
+  const { item, at, next, value } = req.body || {};
   const changes = {
     progress: () => vodLibrary.progress(item, at),
     complete: () => vodLibrary.complete(item, at, next),
-    watched: () => vodLibrary.setWatched(item, season, episodes, Boolean(value)),
     listed: () => vodLibrary.setListed(item, value),
     pending: () => vodLibrary.setPending(item, value)
   };

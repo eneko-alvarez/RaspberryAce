@@ -23,12 +23,19 @@ const vodBrief = ({ tmdb_id, media_type, title, poster_path, backdrop_path, rele
   ({ tmdb_id, media_type, title, poster_path, backdrop_path, release_date, first_air_date, vote_average });
 
 async function changeLibrary(change, body) {
+  const saving = vod.saving = api(`/api/vod/library/${change}`, { ...body, item: vodBrief(body.item) });
   try {
-    vod.library = await api(`/api/vod/library/${change}`, { ...body, item: vodBrief(body.item) });
+    vod.library = await saving;
   } catch (error) {
     vodToast('No se ha podido guardar');
     throw error;
   }
+}
+
+// What has just been watched may still be on its way to the server.
+async function loadLibrary() {
+  await Promise.resolve(vod.saving).catch(() => {});
+  return api('/api/vod/library');
 }
 
 // `undo` adds a button to the message.
@@ -96,7 +103,7 @@ async function showVodHome() {
   if (!vod.home) {
     $('vod-list').innerHTML = '<p class="vod-message" role="status">Cargando el catálogo…</p>';
     try {
-      [vod.home, vod.library] = await Promise.all([api('/api/vod/home'), api('/api/vod/library')]);
+      [vod.home, vod.library] = await Promise.all([api('/api/vod/home'), loadLibrary()]);
       await importOldHistory();
     } catch (error) {
       vod.home = null;
@@ -106,7 +113,7 @@ async function showVodHome() {
     refreshVodList();
   } else {
     // Another device may have moved on.
-    api('/api/vod/library').then(library => {
+    loadLibrary().then(library => {
       vod.library = library;
       if (vod.type === 'all' && !vod.query) renderVodHome();
     }).catch(() => {});

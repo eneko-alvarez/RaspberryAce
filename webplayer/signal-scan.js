@@ -1,5 +1,6 @@
 const RETRY_FAILED_AFTER_MS = 20 * 60 * 1000;
-const AUTO_EVERY_MS = 30 * 60 * 1000;
+// As long as a verdict is shown (SIGNAL_TTL_MS).
+const AUTO_EVERY_MS = 3 * 60 * 60 * 1000;
 
 // Checks channels one by one while the player is not searching, so the guide
 // already knows which channels have signal before anybody presses them.
@@ -36,7 +37,7 @@ function createSignalScan({ tuner, health, now = Date.now, tick = 1000 }) {
     current = {
       item,
       race: tuner.race([sources], {
-        width: tuner.streamCount() ? 2 : 4,
+        width: item.auto || tuner.streamCount() ? 2 : 4,
         hevc: true,
         onDone(winner) {
           winner?.stream.stop();
@@ -73,8 +74,9 @@ function createSignalScan({ tuner, health, now = Date.now, tick = 1000 }) {
       }
       return this.snapshot();
     },
-    // Keeps favourites fresh while the page is open.
-    keepFresh(channels) {
+    // The favourites, when somebody opens the TV. Never again while it stays open:
+    // each check opens P2P connections in the engine.
+    checkOnOpening(channels) {
       for (const channel of channels) {
         if (now() - (autoCheckedAt.get(channel.id) || 0) < AUTO_EVERY_MS) continue;
         autoCheckedAt.set(channel.id, now());
