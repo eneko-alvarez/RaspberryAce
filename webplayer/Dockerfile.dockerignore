@@ -9,6 +9,8 @@
 !webplayer/hls-stream.js
 !webplayer/tuner.js
 !webplayer/signal-scan.js
+!webplayer/vod-library.js
+!webplayer/vod-sources.js
 !webplayer/public/
 !webplayer/public/**
 !webplayer/tv/

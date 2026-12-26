@@ -10,6 +10,8 @@ const { createSourceHealth } = require('./source-health');
 const { startHlsStream } = require('./hls-stream');
 const { createTuner } = require('./tuner');
 const { createSignalScan } = require('./signal-scan');
+const { createVodLibrary } = require('./vod-library');
+const { vodSources } = require('./vod-sources');
 
 const app = express();
 const PROXY_HOST = process.env.PROXY_HOST || 'httproxy';
@@ -28,10 +30,11 @@ const TMDB_ACCESS_TOKEN = process.env.TMDB_ACCESS_TOKEN || '';
 const TMDB_LANGUAGE = process.env.TMDB_LANGUAGE || 'es-ES';
 const TMDB_REGION = process.env.TMDB_REGION || 'ES';
 const TMDB_CACHE_TTL_MS = Number(process.env.TMDB_CACHE_TTL_MS || 1000 * 60 * 30);
-const VOD_PROVIDER_BASE_URL = process.env.VOD_PROVIDER_BASE_URL || 'https://api.eneko.com';
-const VOD_PROVIDER_TOKEN = process.env.VOD_PROVIDER_TOKEN || '';
+// The first one is tried first; the others, in order, when it does not have a title.
+const VOD_SOURCES = vodSources(process.env.VOD_PROVIDER_BASE_URL, process.env.VOD_FALLBACK_URLS);
 const DEFAULT_MATCH_SOURCE = 'https://tiroalpalooffi.org/';
 const sharedState = createSharedState(path.join(DATA_DIR, 'shared-state.json'));
+const vodLibrary = createVodLibrary(path.join(DATA_DIR, 'vod-library.json'));
 let activeMatchScrape;
 
 app.use(express.json());
@@ -324,119 +327,125 @@ setInterval(() => {
   catch (error) { console.error('Shared state cleanup failed:', error); }
 }, 1000).unref();
 
-app.get('/api/vod/home', async (req, res) => {
-  try {
-    assertTmdbConfigured();
-    const sections = [
-      { key: 'trending_today', title: 'Tendencias de hoy', path: '/trending/all/day' },
-      { key: 'trending_week', title: 'Tendencias de la semana', path: '/trending/all/week' },
-      { key: 'popular_movies', title: 'Películas populares', path: '/movie/popular', params: { region: TMDB_REGION } },
-      { key: 'popular_tv', title: 'Series populares', path: '/tv/popular' },
-      { key: 'top_rated_movies', title: 'Mejor valoradas', path: '/movie/top_rated', params: { region: TMDB_REGION } },
-      { key: 'action_movies', title: 'Acción', path: '/discover/movie', params: { with_genres: 28, sort_by: 'popularity.desc', region: TMDB_REGION } },
-      { key: 'comedy_movies', title: 'Comedia', path: '/discover/movie', params: { with_genres: 35, sort_by: 'popularity.desc', region: TMDB_REGION } },
-      { key: 'documentaries', title: 'Documentales', path: '/discover/movie', params: { with_genres: 99, sort_by: 'popularity.desc', region: TMDB_REGION } },
-    ];
-
-    const payload = await Promise.all(sections.map(async section => {
-      const data = await tmdbFetch(section.path, section.params);
-      return {
-        key: section.key,
-        title: section.title,
-        items: normalizeMediaList(data.results).slice(0, 20)
-      };
-    }));
-
-    res.json({
-      sections: payload,
-      imageBaseUrl: TMDB_IMAGE_BASE_URL,
-      attribution: 'Metadata and images from TMDb.'
-    });
-  } catch (e) {
-    console.error(e);
-    res.status(e.status || 502).json({ error: e.message });
-  }
-});
-
-app.get('/api/vod/search', async (req, res) => {
-  try {
-    assertTmdbConfigured();
-    const query = String(req.query.q || '').trim();
-    if (!query) return res.json({ results: [] });
-
-    const data = await tmdbFetch('/search/multi', {
-      query,
-      page: req.query.page || 1,
-      include_adult: false
-    }, 1000 * 60 * 10);
-
-    res.json({ results: normalizeMediaList(data.results).slice(0, 40) });
-  } catch (e) {
-    console.error(e);
-    res.status(e.status || 502).json({ error: e.message });
-  }
-});
-
-app.get('/api/vod/tv/:id/season/:seasonNumber', async (req, res) => {
-  try {
-    assertTmdbConfigured();
-    const id = Number(req.params.id);
-    const seasonNumber = Number(req.params.seasonNumber);
-    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(seasonNumber) || seasonNumber <= 0) {
-      return res.status(400).json({ error: 'Temporada inválida' });
+// Express only answers with an error by itself when it is thrown synchronously.
+function vodRoute(handler) {
+  return async (req, res) => {
+    try {
+      assertTmdbConfigured();
+      res.json(await handler(req));
+    } catch (error) {
+      if (!error.status) console.error(error);
+      res.status(error.status || 502).json({ error: error.message });
     }
+  };
+}
 
-    const data = await tmdbFetch(`/tv/${id}/season/${seasonNumber}`, {}, 1000 * 60 * 60 * 24);
-    res.json(normalizeTvSeason(data));
-  } catch (e) {
-    console.error(e);
-    res.status(e.status || 502).json({ error: e.message });
-  }
+// TMDb leaves some of the names of the genres in English.
+const GENRE_NAMES = {
+  'Action & Adventure': 'Acción y aventura', Kids: 'Infantil', News: 'Noticias', Reality: 'Telerrealidad',
+  'Sci-Fi & Fantasy': 'Ciencia ficción y fantasía', Soap: 'Telenovela', Talk: 'Entrevistas', 'War & Politics': 'Guerra y política'
+};
+const genreName = genre => GENRE_NAMES[genre.name] || genre.name;
+const listGenres = data => data.genres.map(genre => ({ id: genre.id, name: genreName(genre) }));
+// News, reality, soaps and talk shows fill the list of series unless they are asked for.
+const DAILY_GENRES = '10763,10764,10766,10767';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const today = () => new Date().toISOString().slice(0, 10);
+
+app.get('/api/vod/home', vodRoute(async () => {
+  const sections = [
+    { title: 'Tendencias', path: '/trending/all/week' },
+    { title: 'Películas populares', path: '/movie/popular', type: 'movie' },
+    { title: 'Series populares', path: '/tv/popular', type: 'tv' },
+    { title: 'Películas mejor valoradas', path: '/movie/top_rated', type: 'movie' },
+    { title: 'Series mejor valoradas', path: '/tv/top_rated', type: 'tv' }
+  ];
+  const [movieGenres, tvGenres, ...lists] = await Promise.all([
+    tmdbFetch('/genre/movie/list', {}, DAY_MS),
+    tmdbFetch('/genre/tv/list', {}, DAY_MS),
+    // Two pages, because what is already in a row above is left out.
+    ...sections.map(({ path, type }) => Promise.all([1, 2].map(page =>
+      tmdbFetch(path, { page, ...(type === 'movie' && { region: TMDB_REGION }) }))))
+  ]);
+  const seen = new Set();
+  return {
+    genres: { movie: listGenres(movieGenres), tv: listGenres(tvGenres) },
+    sections: sections.map(({ title }, index) => {
+      const items = normalizeMediaList(lists[index].flatMap(page => page.results))
+        .filter(item => item.poster_path && !seen.has(`${item.media_type}:${item.tmdb_id}`))
+        .filter((item, position, all) => all.findIndex(other => other.tmdb_id === item.tmdb_id && other.media_type === item.media_type) === position)
+        .slice(0, 20);
+      items.forEach(item => seen.add(`${item.media_type}:${item.tmdb_id}`));
+      return { title, items };
+    })
+  };
+}));
+
+function vodPage(req) {
+  // TMDb does not go past page 500.
+  return Math.min(500, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+}
+
+app.get('/api/vod/browse', vodRoute(async req => {
+  const type = req.query.type === 'tv' ? 'tv' : 'movie';
+  const genre = /^\d+$/.test(req.query.genre || '') ? req.query.genre : null;
+  const data = await tmdbFetch(`/discover/${type}`, {
+    page: vodPage(req), with_genres: genre, sort_by: 'popularity.desc', 'vote_count.gte': genre ? 50 : 200,
+    without_genres: type === 'tv' && !genre ? DAILY_GENRES : null,
+    [type === 'tv' ? 'first_air_date.lte' : 'release_date.lte']: today()
+  });
+  return { results: normalizeMediaList(data.results).filter(item => item.poster_path), page: data.page, pages: Math.min(500, data.total_pages) };
+}));
+
+app.get('/api/vod/search', vodRoute(async req => {
+  const query = String(req.query.q || '').trim();
+  if (!query) return { results: [], page: 1, pages: 1 };
+  const data = await tmdbFetch('/search/multi', { query, page: vodPage(req), include_adult: false }, 1000 * 60 * 10);
+  return { results: normalizeMediaList(data.results), page: data.page, pages: data.total_pages };
+}));
+
+app.get('/api/vod/library', (req, res) => res.json(vodLibrary.snapshot()));
+
+app.post('/api/vod/library/:change', (req, res) => {
+  const { item, at, next, season, episodes, value } = req.body || {};
+  const changes = {
+    progress: () => vodLibrary.progress(item, at),
+    complete: () => vodLibrary.complete(item, at, next),
+    watched: () => vodLibrary.setWatched(item, season, episodes, Boolean(value)),
+    listed: () => vodLibrary.setListed(item, value),
+    pending: () => vodLibrary.setPending(item, value)
+  };
+  const change = Object.hasOwn(changes, req.params.change) && changes[req.params.change];
+  if (!change) return res.status(404).json({ error: 'Cambio desconocido' });
+  try { res.json(change()); }
+  catch (error) { res.status(400).json({ error: error.message }); }
 });
 
-app.get('/api/vod/:mediaType/:id/playback', async (req, res) => {
+function vodId(value) {
+  const id = Number(value);
+  if (Number.isInteger(id) && id > 0) return id;
+  throw Object.assign(new Error('Título no válido'), { status: 400 });
+}
+
+app.get('/api/vod/tv/:id/season/:season', vodRoute(async req => normalizeTvSeason(
+  await tmdbFetch(`/tv/${vodId(req.params.id)}/season/${vodId(req.params.season)}`, {}, DAY_MS / 4))));
+
+app.get('/api/vod/:mediaType/:id/sources', (req, res) => {
+  const mediaType = req.params.mediaType === 'tv' ? 'tv' : 'movie';
   try {
-    assertTmdbConfigured();
-    const mediaType = req.params.mediaType === 'tv' ? 'tv' : 'movie';
-    const id = Number(req.params.id);
-    const season = req.query.season ? Number(req.query.season) : null;
-    const episode = req.query.episode ? Number(req.query.episode) : null;
-
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'TMDb id inválido' });
-    if (mediaType === 'tv' && (!Number.isInteger(season) || !Number.isInteger(episode))) {
-      return res.status(400).json({ error: 'Las series requieren season y episode' });
-    }
-
-    const data = await tmdbFetch(`/${mediaType}/${id}`, {
-      append_to_response: 'external_ids'
-    }, 1000 * 60 * 60 * 24);
-
-    const item = normalizeMediaDetail(data, mediaType);
-    res.json(getLicensedPlaybackOptions(item, { season, episode }));
-  } catch (e) {
-    console.error(e);
-    res.status(e.status || 502).json({ error: e.message });
+    const selection = { mediaType, id: vodId(req.params.id), time: Number(req.query.t) || 0 };
+    if (mediaType === 'tv') Object.assign(selection, { season: vodId(req.query.season), episode: vodId(req.query.episode) });
+    res.json({ sources: VOD_SOURCES.map(source => ({ id: source.id, url: source.url(selection) })) });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
-app.get('/api/vod/:mediaType/:id', async (req, res) => {
-  try {
-    assertTmdbConfigured();
-    const mediaType = req.params.mediaType === 'tv' ? 'tv' : 'movie';
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'TMDb id inválido' });
-
-    const data = await tmdbFetch(`/${mediaType}/${id}`, {
-      append_to_response: 'external_ids,recommendations,similar'
-    }, 1000 * 60 * 60 * 24);
-
-    const detail = normalizeMediaDetail(data, mediaType);
-    res.json(detail);
-  } catch (e) {
-    console.error(e);
-    res.status(e.status || 502).json({ error: e.message });
-  }
-});
+app.get('/api/vod/:mediaType/:id', vodRoute(async req => {
+  const mediaType = req.params.mediaType === 'tv' ? 'tv' : 'movie';
+  return normalizeMediaDetail(await tmdbFetch(`/${mediaType}/${vodId(req.params.id)}`, { append_to_response: 'recommendations' }, DAY_MS / 4), mediaType);
+}));
 
 app.get('/live/:token/:file', (req, res) => {
   const { token, file } = req.params;
@@ -448,7 +457,7 @@ app.get('/live/:token/:file', (req, res) => {
 });
 
 app.get('/vod/:mediaType/:id', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'vod-detail.html'));
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 app.get('/vendor/hls.js', (req, res) => {
@@ -505,6 +514,7 @@ async function tmdbFetch(pathname, params = {}, ttl = TMDB_CACHE_TTL_MS) {
 
   const data = await res.json();
   tmdbCache.set(cacheKey, { createdAt: Date.now(), data });
+  if (tmdbCache.size > 400) tmdbCache.delete(tmdbCache.keys().next().value);
   return data;
 }
 
@@ -538,20 +548,14 @@ function normalizeMediaDetail(item, mediaType) {
   const summary = normalizeMediaSummary({ ...item, media_type: mediaType });
   return {
     ...summary,
-    imdb_id: item.external_ids?.imdb_id || item.imdb_id || null,
     runtime: item.runtime || null,
     number_of_seasons: item.number_of_seasons || null,
-    number_of_episodes: item.number_of_episodes || null,
     seasons: (item.seasons || []).filter(season => season.season_number > 0).map(season => ({
-      id: season.id,
-      name: season.name,
       season_number: season.season_number,
-      episode_count: season.episode_count,
-      poster_path: season.poster_path || null
+      episode_count: season.episode_count
     })),
-    genres: item.genres || [],
-    recommendations: normalizeMediaList(item.recommendations?.results).slice(0, 16),
-    similar: normalizeMediaList(item.similar?.results).slice(0, 16)
+    genres: (item.genres || []).map(genreName),
+    recommendations: normalizeMediaList(item.recommendations?.results).filter(other => other.poster_path)
   };
 }
 
@@ -574,59 +578,6 @@ function normalizeTvSeason(item) {
       vote_average: episode.vote_average || 0
     }))
   };
-}
-
-function getLicensedPlaybackOptions(item, selection = {}) {
-  const embedUrl = vodEmbedUrl(item, selection);
-  return {
-    configured: Boolean(VOD_PROVIDER_BASE_URL),
-    request: buildPlaybackRequest(item, selection),
-    providers: embedUrl ? [{
-      id: 'vod-api',
-      name: 'Volver a cargar',
-      type: 'embed',
-      url: embedUrl,
-      embed_url: embedUrl,
-      stream_url: null
-    }] : [],
-    message: embedUrl
-      ? ''
-      : 'No se pudo obetener el contenido.'
-  };
-}
-
-function buildPlaybackRequest(item, selection = {}) {
-  const request = {
-    media_type: item.media_type,
-    tmdb_id: item.tmdb_id,
-    imdb_id: item.imdb_id || null
-  };
-
-  if (item.media_type === 'tv') {
-    request.season = selection.season || null;
-    request.episode = selection.episode || null;
-  }
-
-  return request;
-}
-
-function vodProviderUrl(pathname) {
-  const base = new URL(VOD_PROVIDER_BASE_URL);
-  if (!base.pathname.endsWith('/')) base.pathname += '/';
-  return new URL(pathname, base);
-}
-
-function vodEmbedUrl(item, selection = {}) {
-  if (!VOD_PROVIDER_BASE_URL) return null;
-  const id = item.tmdb_id || item.imdb_id;
-  if (!id) return null;
-
-  if (item.media_type === 'tv') {
-    if (!selection.season || !selection.episode) return null;
-    return vodProviderUrl(`embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(selection.season)}/${encodeURIComponent(selection.episode)}`).toString();
-  }
-
-  return vodProviderUrl(`embed/movie/${encodeURIComponent(id)}`).toString();
 }
 
 function normalizeAceContentId(input) {

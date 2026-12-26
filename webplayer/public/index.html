@@ -9,6 +9,8 @@
   <link rel="preload" href="/fonts/sofia-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="stylesheet" href="/css/tv.css">
+  <link rel="stylesheet" href="/css/vod.css">
+  <link rel="preconnect" href="https://image.tmdb.org">
 </head>
 <body>
   <!-- Lucide icons (ISC) -->
@@ -33,6 +35,12 @@
     <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
     <symbol id="i-radar" viewBox="0 0 24 24"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" /><path d="M4 6h.01" /><path d="M2.29 9.62a10 10 0 1 0 19.02-1.27" /><path d="M16.24 7.76a6 6 0 1 0-8.01 8.91" /><path d="M12 18h.01" /><path d="M17.99 11.66a6 6 0 0 1-2.22 5.01" /><circle cx="12" cy="12" r="2" /><path d="m13.41 10.59 5.66-5.66" /></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z" /></symbol>
+    <symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="M21 4v16" /><path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></symbol>
   </svg>
 
   <a class="skip-link" href="#guide-list">Ir a los canales</a>
@@ -134,14 +142,61 @@
   </dialog>
 
   <main id="vod-content">
-    <div id="vod-loading"><div class="spinner"></div>Cargando VOD…</div>
-    <div id="vod-error" style="display:none">No se pudo cargar VOD.<br><small id="vod-error-msg"></small></div>
-    <div id="vod-home" style="display:none"></div>
+    <div id="vod-home">
+      <div id="vod-filters">
+        <div id="vod-types" class="chips" role="group" aria-label="Tipo"></div>
+        <div id="vod-genres" class="chips small" role="group" aria-label="Género" hidden></div>
+      </div>
+      <div id="vod-list"></div>
+    </div>
+
+    <article id="vod-title" hidden>
+      <section id="vod-stage" aria-label="Reproductor" hidden>
+        <div id="vod-screen">
+          <div id="vod-frame"></div>
+          <div id="vod-none" role="alert" hidden>
+            <h2 id="vod-none-title"></h2>
+            <p id="vod-none-text"></p>
+            <button class="btn" type="button" data-vod-again>Reintentar</button>
+          </div>
+          <div id="vod-next" hidden>
+            <span id="vod-next-text"></span>
+            <button id="vod-next-now" class="btn primary" type="button">Ver ya</button>
+            <button id="vod-next-cancel" class="btn" type="button">Cancelar</button>
+          </div>
+        </div>
+        <div id="vod-now">
+          <div class="now-text">
+            <h2 id="vod-now-title"></h2>
+            <p id="vod-now-info"></p>
+          </div>
+          <button id="vod-next-btn" class="btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-skip-forward"/></svg>Siguiente episodio</button>
+          <button class="btn icon-btn" type="button" data-vod-close aria-label="Cerrar el reproductor" title="Cerrar"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+        </div>
+        <div id="vod-source-bar">
+          <span class="muted">Fuente</span>
+          <div id="vod-sources" class="chips small" role="group" aria-label="Fuente"></div>
+          <button id="vod-bad" class="tool" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg>No se ve, probar otra</button>
+        </div>
+      </section>
+      <section id="vod-about"></section>
+      <section id="vod-episodes" aria-label="Episodios" hidden>
+        <div class="vod-episodes-head">
+          <div id="vod-seasons" class="chips" role="group" aria-label="Temporadas"></div>
+          <button id="vod-season-watched" class="tool" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span></span></button>
+        </div>
+        <ul id="vod-episode-list"></ul>
+      </section>
+      <div id="vod-related"></div>
+    </article>
+    <p class="tmdb-credit">Datos e imágenes de TMDb. El vídeo lo sirven páginas ajenas a este servicio.</p>
+    <div id="vod-toast" role="status"></div>
   </main>
 
   <script src="/vendor/hls.js"></script>
   <script src="/js/common.js"></script>
-  <script src="/js/vod-home.js"></script>
+  <script src="/js/vod.js"></script>
+  <script src="/js/vod-title.js"></script>
   <script src="/js/links.js"></script>
   <script src="/js/player.js"></script>
   <script src="/js/controls.js"></script>

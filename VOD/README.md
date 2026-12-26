@@ -1,105 +1,57 @@
-# VOD Provider API Contract
+# VOD
 
-Este documento define el contrato mínimo que debe cumplir la futura API VOD legal para integrarse con `webplayer`.
+Catálogo de TMDb con el vídeo incrustado desde páginas ajenas a este servicio.
+Está en la web (`/#vod` y `/vod/<movie|tv>/<id de TMDb>`), no en la app de la tele.
 
-## Configuración
+## Fuentes
 
-El `webplayer` llama al proveedor usando:
+Se configuran en `.env`, no en el repositorio:
 
 ```env
-VOD_PROVIDER_BASE_URL=https://mi-api-vod.example.com
-VOD_PROVIDER_TOKEN=opcional
+VOD_PROVIDER_BASE_URL=https://principal.example.com
+VOD_FALLBACK_URLS='https://segunda.example.com/?sub=es&autoplay=1&t={t},https://tercera.example.com'
 ```
 
-Si `VOD_PROVIDER_BASE_URL` es `https://mi-api-vod.example.com/api/vod`, el endpoint final será:
+Todas usan las mismas direcciones, con el ID de TMDb (`webplayer/vod-sources.js`):
 
-```http
-GET https://mi-api-vod.example.com/api/vod/playback
+```
+/embed/movie/<id>
+/embed/tv/<id>/<temporada>/<episodio>
 ```
 
-Si `VOD_PROVIDER_TOKEN` existe, se enviará:
+Las opciones de cada una van en su dirección, y `{t}` es el segundo en el que
+empezar. Solo para las que las documenten: la principal actual responde que no
+tiene ninguna película si recibe una opción cualquiera.
 
-```http
-Authorization: Bearer <VOD_PROVIDER_TOKEN>
-```
+Un título nuevo empieza siempre por la principal. Se pasa a la siguiente cuando
+la fuente avisa de que no lo tiene, o con «No se ve, probar otra». Después se
+recuerda la última que se usó con ese título. Si no queda ninguna: «No disponible».
 
-## Endpoint requerido
+Una fuente avisa con `postMessage` desde su marco. Se entienden estos mensajes:
 
-```http
-GET /playback
-```
+| Mensaje | Efecto |
+| --- | --- |
+| `{type:'MEDIA_NOT_FOUND'}` | Siguiente fuente |
+| `{type:'PLAYER_EVENT', data:{event:'error'}}` | Siguiente fuente, si aún no se veía nada |
+| `{type:'PLAYER_EVENT', data:{event, currentTime, duration, season, episode}}` | Minuto, final y cambio de episodio |
+| `{type:'MEDIA_DATA', data:{<id>:{progress, show_progress}}}` | Minuto |
 
-## Parámetros para películas
+Algunas fuentes enseñan su propio «no disponible» sin avisar. Si han cargado y a
+los 6 segundos no han dicho nada, se resalta «No se ve, probar otra».
 
-```http
-GET /playback?media_type=movie&tmdb_id=927085&imdb_id=tt17048514
-```
+Con una fuente que no dice nada no se sabe si tiene el título ni por qué minuto
+va: se apunta el episodio al minuto de abrirlo, y se da por visto si la página
+sigue abierta lo que dura.
 
-Campos:
+No se puede usar `sandbox` en el marco para evitar las ventanas de publicidad:
+las fuentes lo detectan y no reproducen.
 
-- `media_type`: siempre `movie`.
-- `tmdb_id`: ID de TMDb.
-- `imdb_id`: ID público de IMDb, cuando TMDb lo devuelva.
+## Lo visto
 
-## Parámetros para series
+`webplayer/vod-library.js` guarda en `/data/vod-library.json` una entrada por
+título (episodio, minuto, fuente, episodios vistos) y la lista de pendientes. Es
+común a todos los dispositivos. `GET /api/vod/library` lo devuelve y
+`POST /api/vod/library/<progress|complete|watched|listed|pending>` lo cambia.
 
-```http
-GET /playback?media_type=tv&tmdb_id=1399&imdb_id=tt0944947&season=1&episode=5
-```
-
-Campos:
-
-- `media_type`: siempre `tv`.
-- `tmdb_id`: ID de TMDb de la serie.
-- `imdb_id`: ID público de IMDb de la serie, cuando TMDb lo devuelva.
-- `season`: número de temporada.
-- `episode`: número de episodio.
-
-## Respuesta esperada
-
-La API debe devolver JSON:
-
-```json
-{
-  "message": "ok",
-  "providers": [
-    {
-      "id": "main",
-      "name": "Proveedor VOD",
-      "embed_url": "https://player.example.com/embed/movie/tt17048514"
-    }
-  ]
-}
-```
-
-También se acepta `stream_url` en lugar de `embed_url`:
-
-```json
-{
-  "message": "ok",
-  "providers": [
-    {
-      "id": "hls",
-      "name": "HLS",
-      "stream_url": "https://cdn.example.com/movie/tt17048514/index.m3u8"
-    }
-  ]
-}
-```
-
-## Reglas
-
-- Cada provider debe tener `embed_url` o `stream_url`.
-- `embed_url` se abrirá en un iframe.
-- `stream_url` se abrirá en el reproductor HTML5.
-- Si no hay contenido disponible, devolver `providers: []` y un `message` útil.
-
-Ejemplo sin disponibilidad:
-
-```json
-{
-  "message": "Contenido no disponible para este título",
-  "providers": []
-}
-```
-
+Un episodio cuenta como visto al 93 %, y la serie pasa al siguiente, también de
+temporada. Si aún no se ha estrenado, no aparece en «Seguir viendo» hasta ese día.

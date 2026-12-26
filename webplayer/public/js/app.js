@@ -366,9 +366,21 @@ async function renderSources() {
 
 /* ── Sections of the page ── */
 
-function setAppMode(mode) {
+// Each title of the VOD has its own address; the sections only have a mark.
+function route(back = false) {
+  const match = location.pathname.match(/^\/vod\/(movie|tv)\/(\d+)$/);
+  if (!match) { setAppMode(location.hash.slice(1), null, back); return; }
+  const play = new URLSearchParams(location.search).get('play') === '1';
+  // Reloading or coming back does not play again.
+  if (play) history.replaceState(history.state, '', location.pathname);
+  setAppMode('vod', { type: match[1], id: match[2], play });
+}
+
+function setAppMode(mode, title = null, back = false) {
   appMode = ['links', 'vod'].includes(mode) ? mode : 'live';
   if (appMode !== 'live') closePlayer();
+  closeVodTitle();
+  document.title = 'AceStream TV';
   document.body.classList.toggle('vod-mode', appMode === 'vod');
   tvEl.hidden = appMode !== 'live';
   $('links').hidden = appMode !== 'links';
@@ -383,9 +395,15 @@ function setAppMode(mode) {
   $('settings-btn').hidden = appMode !== 'live';
   $('search').placeholder = matchMedia('(max-width: 599px)').matches ? 'Buscar…' : appMode === 'vod' ? 'Buscar película o serie…' : 'Buscar canal o pegar ID…';
   $('channel-count').textContent = '';
-  history.replaceState(null, '', appMode === 'live' ? location.pathname : `#${appMode}`);
+  if (!title) history.replaceState(history.state, '', appMode === 'live' ? '/' : `/#${appMode}`);
   window.scrollTo(0, 0);
-  if (appMode === 'vod' && !vodLoaded) loadVodHome();
+  if (title) showVodTitle(title.type, title.id, title.play);
+  else if (appMode === 'vod') {
+    // Coming back from a title keeps the search and the place.
+    if (back) $('search').value = vod.query;
+    else if (vod.query) { vod.query = ''; if (vod.home) refreshVodList(); }
+    showVodHome();
+  }
   if (appMode === 'links') refreshLinkMatches();
   if (appMode === 'live') renderGuide();
 }
@@ -455,8 +473,7 @@ $('guide-list').addEventListener('error', event => { if (event.target.tagName ==
 
 $('search').addEventListener('input', event => {
   if (appMode !== 'vod') { renderGuide(); return; }
-  clearTimeout(vodSearchTimer);
-  vodSearchTimer = setTimeout(() => searchVod(event.target.value), 250);
+  searchVod(event.target.value);
 });
 $('search').addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.target.value = ''; event.target.dispatchEvent(new Event('input')); event.target.blur(); }
@@ -499,10 +516,15 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('nexttrack', () => zapBy(1));
 }
 document.addEventListener('visibilitychange', refreshStatus);
+window.addEventListener('popstate', () => {
+  const scroll = vod.scroll;
+  route(true);
+  if (appMode === 'vod' && title === null && !$('vod-home').hidden) window.scrollTo(0, scroll);
+});
 
 async function start() {
   initLinks();
-  setAppMode(location.hash.slice(1));
+  route();
   await refreshStatus();
   await loadGuide();
   setInterval(refreshStatus, 3000);

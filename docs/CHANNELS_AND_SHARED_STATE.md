@@ -88,8 +88,8 @@ El estado posterior a esta revisión inicial se recoge en la sección de reparac
   reproducción que ya estaba abierta por eliminar su tarjeta del catálogo.
 - Las escrituras reemplazan el archivo mediante rename y solo se confirman
   después de guardarse. No se requieren dependencias ni servicios nuevos.
-- `docker compose down -v` elimina el volumen y sus datos. El historial VOD
-  conserva su comportamiento independiente.
+- `docker compose down -v` elimina el volumen y sus datos. Lo visto en
+  VOD está en el mismo volumen, en `vod-library.json` (ver `VOD/README.md`).
 
 ## Validación
 
